@@ -5,9 +5,9 @@
 Install [mise](https://mise.jdx.dev/), [rustup](https://rustup.rs/), and a C
 compiler for the test client's [TLS dependencies](https://aws.github.io/aws-lc-rs/).
 From the repository root, review and trust `mise.toml` with `mise trust`, then run
-`mise run --silent setup`. This installs the pinned Rust toolchain and LLVM
-tools, installs the locked versions of `cargo-nextest` and `cargo-llvm-cov`,
-and fetches Cargo dependencies. No shell activation is needed.
+`mise run --silent setup`. This installs the pinned Rust toolchain, LLVM
+tools, `cargo-nextest`, `cargo-llvm-cov`, Jactionlint, and Zizmor, then fetches
+locked Cargo dependencies. No shell activation is needed.
 
 ## Testing and formatting
 
@@ -16,19 +16,23 @@ credentials.
 
 | Command | Scope |
 | --- | --- |
+| `mise run --silent lint:actions` | Offline GitHub Actions checks with Jactionlint and Zizmor. |
 | `mise run --silent test:unit` | Library unit tests. |
 | `mise run --silent test:hermetic` | Notion fixtures, local HTTP tests, and Elmethis component tests. |
+| `mise run --silent test:doc` | Workspace doctests. |
 | `mise run --silent test` | All non-live tests with nextest, then doctests with Cargo. |
 | `mise run --silent test:junit` | Export unit and hermetic test results as JUnit XML. |
 | `mise run --silent coverage` | Export HTML and LCOV reports from unit and hermetic tests. |
 | `mise run --silent check:quick` | Rust formatting check and Clippy. |
-| `mise run --silent check` | Formatting check, Clippy, and all non-live tests. |
+| `mise run --silent check` | Rust formatting, Clippy, workflow checks, and all non-live tests. |
 | `mise run --silent test:live` | Only the ignored live tests against the real Notion API. |
 
 Only `test:live` loads `.env`. Ordinary tasks also unset `NOTION_API_KEY` and
 `BLOCK_ID` if you exported them. Omit `--silent` for diagnostics or live block
 counts. To format Rust sources across the project, run `mise run --silent fmt`.
-In CI, use `mise run setup` followed by `mise run check`.
+
+[CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`.
+It splits the checks into named jobs and runs coverage separately.
 
 After a dependency change, verify the minimum compiler as well. Set `MSRV`
 to the `rust-version` in the root `Cargo.toml`, appending `.0` if it lacks a
@@ -46,10 +50,13 @@ To generate the report in CI without running the tests twice, use
 
 ### Coverage reports
 
-The optional `coverage` task runs the instrumented tests once with nextest.
+The `coverage` task runs the instrumented tests once with nextest.
 It excludes live tests and doctests. Open `target/llvm-cov/html/index.html` in
 a browser or use `target/llvm-cov/lcov.info` with an LCOV-compatible tool.
-In CI, run `mise run coverage` and archive `target/llvm-cov/`.
+CI archives both reports for seven days. After the checks pass, a separate
+job uploads LCOV to [Codecov](https://app.codecov.io/gh/46ki75/nia) using
+GitHub OIDC. No `CODECOV_TOKEN` secret is needed. Fork and Dependabot pull
+requests still generate coverage but skip that upload.
 
 LLVM measures executable code, not which Serde mappings the tests exercise.
 Use the block fixtures to check coverage of individual block types.
