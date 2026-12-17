@@ -105,9 +105,14 @@ Run `mise run --silent catalog:update` with `curl`, `openssl`, and `tar`, then
 
 ### Live integration tests (optional)
 
-Set `NOTION_API_KEY` and `BLOCK_ID` in the environment or in the gitignored
-`.env` at the project root. Choose a readable **page or block** UUID with at
-least one recognized child.
+In GitHub Actions, select [Live Notion tests](.github/workflows/test-live.yml)
+→ **Run workflow** on `main`. This manual workflow reads the `NOTION_API_KEY`
+secret and `BLOCK_ID` variable from the `test-live` environment. It does not
+run on pushes or pull requests.
+
+Locally, set `NOTION_API_KEY` and `BLOCK_ID` in the environment or in the
+gitignored `.env` at the project root. In either case, use a readable **page
+or block** UUID with at least one recognized child.
 
 The test uses [Retrieve block children](https://developers.notion.com/reference/get-block-children)
 to read every page of results for the root and each nested block with children.

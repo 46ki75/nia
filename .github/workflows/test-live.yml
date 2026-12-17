@@ -1,0 +1,32 @@
+name: Live Notion tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-live:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: test-live
+    environment:
+      name: test-live
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.9"
+          install: false
+          cache: false
+      - run: mise run setup
+      - name: Read Notion descendants
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          BLOCK_ID: ${{ vars.BLOCK_ID }}
+        run: mise run test:live
