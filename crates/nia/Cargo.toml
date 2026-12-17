@@ -1,0 +1,19 @@
+[package]
+name = "nia"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Notion block types for rendering documents"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+serde_json.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+wiremock = "0.6"

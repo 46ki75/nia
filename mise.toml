@@ -1,0 +1,90 @@
+min_version = "2026.12.9"
+
+[tool_alias]
+cargo-llvm-cov = "github:taiki-e/cargo-llvm-cov"
+cargo-nextest = "aqua:nextest-rs/nextest/cargo-nextest"
+
+[tools]
+cargo-llvm-cov = "0.9.1"
+cargo-nextest = "0.9.154"
+
+[tool_config]
+locked = true
+
+[settings]
+auto_install = false
+disable_tools = ["rust"]
+lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
+
+[env]
+# Use rustup's proxies so rust-toolchain.toml selects the compiler.
+_.path = { path = "{{env.CARGO_HOME | default(value=env.HOME ~ '/.cargo')}}/bin", position = "append" }
+
+[tasks.setup]
+description = "Install the pinned Rust toolchain and test tools, then fetch locked dependencies"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = [
+  "rustup toolchain install --no-self-update",
+  "mise install cargo-nextest cargo-llvm-cov",
+  "cargo fetch --locked",
+]
+
+[tasks.fmt]
+description = "Format all Rust sources"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo fmt --all"
+
+[tasks.fmt-check]
+description = "Check Rust formatting without writing files"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+description = "Deny Clippy warnings across all Rust targets"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+
+[tasks."test:unit"]
+description = "Run library unit tests"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo nextest run --locked --workspace --lib"
+
+[tasks."test:hermetic"]
+description = "Check Notion block fixtures and the test client against local HTTP stubs"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo nextest run --locked --workspace --test hermetic"
+
+[tasks."test:junit"]
+description = "Export unit and hermetic test results as JUnit XML"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo nextest run --locked --workspace --profile ci"
+
+[tasks."test:live"]
+description = "Read Notion descendants using NOTION_API_KEY and BLOCK_ID"
+env._.file = { path = ".env", redact = true }
+run = "cargo nextest run --locked --workspace --test live --run-ignored only --no-capture"
+
+[tasks.test]
+description = "Run all ordinary tests, including doctests, without Notion access"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = [
+  "cargo nextest run --locked --workspace",
+  "cargo test --locked --workspace --doc",
+]
+
+[tasks.coverage]
+description = "Run non-live tests with nextest and export HTML and LCOV coverage reports"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = [
+  "cargo llvm-cov nextest --locked --workspace --remap-path-prefix",
+  "cargo llvm-cov report --locked --html --remap-path-prefix --output-dir target/llvm-cov",
+  "cargo llvm-cov report --locked --lcov --remap-path-prefix --output-path target/llvm-cov/lcov.info",
+]
+
+[tasks."check:quick"]
+description = "Check Rust formatting and linting"
+depends = ["fmt-check", "lint"]
+
+[tasks.check]
+description = "Check formatting, linting, and all non-live tests"
+depends = ["check:quick", "test"]
