@@ -19,8 +19,8 @@ serde_json.workspace = true
 [dependencies]
 regex-lite = "0.1"
 serde = { workspace = true, features = ["derive"] }
-# Preserve integral decimal literals up to JavaScript's maximum safe integer.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Preserve numeric tokens for integer validation, even when props precede type.
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }

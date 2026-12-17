@@ -4,16 +4,44 @@ use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-// JSON Schema constrains numeric values, not their spelling. Preserve native
-// integers and check the fractional part before converting decimal literals.
-pub(super) fn integer(number: Number) -> Result<u64, &'static str> {
-    if let Some(n) = number.as_u64() {
+pub(super) struct Integer(pub u64);
+
+impl<'de> Deserialize<'de> for Integer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = crate::wire::Json::deserialize(d)?;
+        let token = raw.number().map_err(serde::de::Error::custom)?;
+        integer(token).map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<Number> for Integer {
+    type Error = &'static str;
+    fn try_from(value: Number) -> Result<Self, Self::Error> {
+        integer(&value.to_string()).map(Self)
+    }
+}
+
+// Normalize a JSON number without rounding through f64. Once trailing zeros
+// are removed, a negative power of ten always means a fraction.
+fn integer(number: &str) -> Result<u64, &'static str> {
+    const INVALID: &str = "expected a nonnegative integer";
+    if let Ok(n) = number.parse::<u64>() {
         return Ok(n);
     }
-    match number.as_f64() {
-        Some(n) if n.fract() == 0.0 && (0.0..u64::MAX as f64).contains(&n) => Ok(n as u64),
-        _ => Err("expected a nonnegative integer"),
-    }
+    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().map_err(|_| INVALID)?),
+        None => (number, 0),
+    };
+    let point = mantissa.find('.').unwrap_or(mantissa.len());
+    let digits = mantissa.replace('.', "");
+    let coefficient = digits.trim_end_matches('0');
+    let power = exponent
+        .checked_add(point as i64 - coefficient.len() as i64)
+        .and_then(|p| u32::try_from(p).ok())
+        .ok_or(INVALID)?;
+    let n = coefficient.parse::<u64>().map_err(|_| INVALID)?;
+    n.checked_mul(10_u64.checked_pow(power).ok_or(INVALID)?)
+        .ok_or(INVALID)
 }
 
 macro_rules! scalar {
@@ -45,13 +73,13 @@ scalar!(
 scalar!(
     /// A finite, positive ratio or step size.
     PositiveNumber(f64),
-    "f64",
+    "crate::wire::Real",
     |n| n.is_finite() && n > 0.0
 );
 scalar!(
     /// A positive image, video, or frame dimension within the catalog limit.
     Dimension(u64),
-    "Number",
+    "Integer",
     |n| (1..=super::DIMENSION_MAX).contains(&n)
 );
 scalar!(
@@ -61,10 +89,24 @@ scalar!(
     |s| COLOR.is_match(&s)
 );
 
+impl TryFrom<crate::wire::Real> for PositiveNumber {
+    type Error = &'static str;
+    fn try_from(value: crate::wire::Real) -> Result<Self, Self::Error> {
+        Self::try_from(value.0)
+    }
+}
+
+impl TryFrom<Integer> for Dimension {
+    type Error = &'static str;
+    fn try_from(value: Integer) -> Result<Self, Self::Error> {
+        Self::try_from(value.0)
+    }
+}
+
 impl TryFrom<Number> for Dimension {
     type Error = &'static str;
     fn try_from(value: Number) -> Result<Self, Self::Error> {
-        Self::try_from(integer(value)?)
+        Self::try_from(Integer::try_from(value)?)
     }
 }
 
