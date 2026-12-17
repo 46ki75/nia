@@ -104,12 +104,19 @@ Run `mise run --silent catalog:update` with `curl`, `openssl`, and `tar`, then
 `mise run --silent check`. Review and commit the schema and license in
 `crates/nia/schemas/`. Ordinary builds and tests never fetch the catalog.
 
-### Live integration tests (optional)
+### Live integration tests
 
-In GitHub Actions, select [Live Notion tests](.github/workflows/test-live.yml)
-→ **Run workflow** on `main`. This manual workflow reads the `NOTION_API_KEY`
-secret and `BLOCK_ID` variable from the `test-live` environment. It does not
-run on pushes or pull requests.
+The [Live Notion tests](.github/workflows/test-live.yml) workflow runs on
+pushes to `main` and same-repository pull requests targeting `main`, separately
+from ordinary CI. Fork and Dependabot PRs skip the live job. To run it manually,
+select **Run workflow** on `main`.
+
+Store `NOTION_API_KEY` as a secret and `BLOCK_ID` as a variable in the
+`test-live` GitHub environment. Configure **Required reviewers** and restrict
+its branch rules to `main` and `refs/pull/*/merge`. Review the exact revision
+before approving: PR code runs with the Notion key. Use a read-only integration
+limited to test content. [Environment approval](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments)
+also applies to pushes and manual runs, even with `deployment: false`.
 
 Locally, set `NOTION_API_KEY` and `BLOCK_ID` in the environment or in the
 gitignored `.env` at the project root. In either case, use a readable **page
