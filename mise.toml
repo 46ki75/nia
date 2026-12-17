@@ -5,6 +5,7 @@ cargo-llvm-cov = "github:taiki-e/cargo-llvm-cov"
 cargo-nextest = "aqua:nextest-rs/nextest/cargo-nextest"
 
 [tools]
+cargo-deny = "0.22.3"
 cargo-llvm-cov = "0.9.1"
 cargo-nextest = "0.9.154"
 jactionlint = "2.7.2"
@@ -14,6 +15,8 @@ zizmor = "1.33.1"
 locked = true
 
 [settings]
+# Prefer pinned Cargo subcommands over global installs in $CARGO_HOME/bin.
+activate_aggressive = true
 auto_install = false
 disable_tools = ["rust"]
 lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
@@ -23,11 +26,11 @@ lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
 _.path = { path = "{{env.CARGO_HOME | default(value=env.HOME ~ '/.cargo')}}/bin", position = "append" }
 
 [tasks.setup]
-description = "Install the Rust toolchain, test tools, and workflow linters, then fetch locked dependencies"
+description = "Install the Rust toolchain and development tools, then fetch locked dependencies"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = [
   "rustup toolchain install --no-self-update",
-  "mise install cargo-nextest cargo-llvm-cov jactionlint zizmor",
+  "mise install cargo-deny cargo-llvm-cov cargo-nextest jactionlint zizmor",
   "cargo fetch --locked",
 ]
 
@@ -53,6 +56,11 @@ run = [
   "jactionlint --profile correctness --no-online --shellcheck= --pyflakes=",
   "zizmor --offline --strict-collection .github/workflows",
 ]
+
+[tasks.licenses]
+description = "Check workspace and dependency licenses with cargo-deny"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo deny --locked --workspace --all-features check licenses"
 
 [tasks."test:unit"]
 description = "Run library unit tests"
@@ -101,5 +109,5 @@ description = "Check Rust formatting and linting"
 depends = ["fmt-check", "lint"]
 
 [tasks.check]
-description = "Check Rust formatting, Clippy, GitHub Actions, and all non-live tests"
-depends = ["check:quick", "lint:actions", "test"]
+description = "Check Rust formatting, Clippy, GitHub Actions, licenses, and all non-live tests"
+depends = ["check:quick", "lint:actions", "licenses", "test"]

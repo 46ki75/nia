@@ -37,6 +37,8 @@ jobs:
         include:
           - name: Clippy and rustfmt
             task: check:quick
+          - name: Licenses (cargo-deny)
+            task: licenses
           - name: Unit tests
             task: test:unit
           - name: Hermetic integration tests

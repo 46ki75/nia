@@ -3,6 +3,7 @@ name = "nia"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Notion block responses and Elmethis JSON Render components"
 
 [lints]
