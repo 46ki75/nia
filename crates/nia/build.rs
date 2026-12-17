@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: Catalog = serde_json::from_slice(&fs::read(SCHEMA)?)?;
     let mut types = Types::default();
     let mut variants = Vec::new();
+    let mut decoders = Vec::new();
     for (name, doc, props) in catalog.components() {
         let fields = types.fields(name, props, false);
         let default = props
@@ -25,15 +26,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .then(|| quote!(#[derive(Default)]));
         let variant = format_ident!("{name}");
         let ty = format_ident!("{name}Props");
-        let target = ty.to_string();
         types.items.extend(quote! {
             object! {
-                #target, #[doc = #doc] #default
+                #[doc = #doc] #default
                 #[serde(deny_unknown_fields)]
                 pub struct #ty { #fields }
             }
         });
         variants.push(quote!(#[doc = #doc] #variant(#ty)));
+        decoders.push(quote!(#name => #ty::deserialize(d).map(Component::#variant),));
     }
     let items = types.items;
     let pattern = types.color_pattern.expect("catalog color pattern");
@@ -41,11 +42,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let generated = quote! {
         const COLOR_PATTERN: &str = #pattern;
         const DIMENSION_MAX: u64 = #max;
-        object! {
-            "Component",
-            /// A resolved Elmethis component paired with its own props.
-            #[serde(tag = "type", content = "props", deny_unknown_fields)]
-            pub enum Component { #(#variants,)* }
+        /// A resolved Elmethis component paired with its own props.
+        #[derive(Clone, Debug, PartialEq, Serialize)]
+        #[serde(tag = "type", content = "props")]
+        pub enum Component { #(#variants,)* }
+
+        impl<'de> DeserializeSeed<'de> for Props<'_> {
+            type Value = Component;
+            fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Component, D::Error> {
+                match self.0 {
+                    #(#decoders)*
+                    _ => Err(D::Error::custom("unknown Elmethis component")),
+                }
+            }
         }
         #items
     };
@@ -129,13 +138,10 @@ impl Types {
                 (Some(values), None, None) => {
                     let variants = values.iter().map(|wire| {
                         let variant = format_ident!("{}", wire.to_upper_camel_case());
-                        quote!(#[doc = #wire] #[serde(rename = #wire)] #variant)
+                        quote!(#variant = #wire)
                     });
-                    self.items.extend(quote! {
-                        #[doc = concat!("Allowed values for `", stringify!(#ty), "`.")]
-                        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-                        pub enum #ty { #(#variants,)* }
-                    });
+                    self.items
+                        .extend(quote!(string_enum!(#ty { #(#variants,)* });));
                 }
                 _ => panic!("unsupported string constraints on {name}"),
             },
@@ -161,9 +167,9 @@ impl Types {
                     .collect::<Vec<_>>();
                 self.items.extend(quote! {
                     object! {
-                        #name,
+                        tag = "kind",
                         /// A tagged choice of payloads, selected by `kind`.
-                        #[serde(tag = "kind", deny_unknown_fields)]
+                        #[serde(deny_unknown_fields)]
                         pub enum #ty { #(#variants,)* }
                     }
                 });

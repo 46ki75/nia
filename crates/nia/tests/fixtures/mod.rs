@@ -3,6 +3,12 @@
 use nia::{Block, BlockKind, Color, FileSource, Icon, LinkTarget, ListFormat};
 use serde_json::Value;
 
+#[derive(serde::Deserialize)]
+struct Buffered {
+    #[serde(flatten)]
+    block: Block,
+}
+
 // The exhaustive match requires a case for every new variant. Each case also
 // names its fixture at compile time, so removing a file cannot reduce coverage.
 macro_rules! block_fixtures {
@@ -25,6 +31,7 @@ macro_rules! block_fixtures {
                 let json = include_str!(concat!("blocks/", stringify!($name), ".json"));
                 let raw: Value = serde_json::from_str(json)?;
                 let block: Block = serde_json::from_str(json)?;
+                assert_eq!(block, serde_json::from_str::<Buffered>(json)?.block);
                 assert_eq!(raw["type"], stringify!($name));
                 assert!(raw[stringify!($name)].is_object());
                 assert_eq!(raw["id"], block.id);

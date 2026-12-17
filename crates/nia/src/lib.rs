@@ -20,6 +20,7 @@ mod block;
 pub mod elmethis;
 mod media;
 mod rich_text;
+mod wire;
 
 #[cfg(test)]
 mod tests;

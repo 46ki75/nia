@@ -183,6 +183,137 @@ fn distinguishes_id_only_responses_from_unrecognized_full_blocks() -> serde_json
 }
 
 #[test]
+fn block_errors_use_document_coordinates() {
+    let wire = r#"{
+"id":123,"object":"block","type":"divider","divider":{}}"#;
+    let error = serde_json::from_str::<Block>(wire).expect_err("invalid ID");
+    assert_eq!((error.line(), error.column()), (2, 8));
+
+    let wire = r#"{
+"object":"block","id":"a",
+"paragraph":{"rich_text":"bad"},
+"type":"paragraph"
+}"#;
+    let error = serde_json::from_str::<Block>(wire).expect_err("invalid payload");
+    assert_eq!((error.line(), error.column()), (5, 1));
+}
+
+#[test]
+fn block_discriminators_must_be_strings() {
+    for wire in [
+        json!({"object":0,"id":"a","type":"divider","divider":{}}),
+        json!({"object":"block","id":"a","type":17,"divider":{}}),
+        json!({"object":"block","id":"a","type":0,"paragraph":{"rich_text":[]}}),
+    ] {
+        assert!(from_value::<Block>(wire.clone()).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn standalone_notion_payloads_require_objects() {
+    assert!(serde_json::from_str::<crate::Equation>(r#"["x"]"#).is_err());
+    assert!(serde_json::from_str::<crate::LinkTarget>(r#"["page_id","page"]"#).is_err());
+    assert!(serde_json::from_str::<crate::Link>(r#"["https://example.org"]"#).is_err());
+    assert!(serde_json::from_str::<crate::Column>("[]").is_err());
+    assert!(serde_json::from_str::<crate::MergedCell>("[0,0,1,1]").is_err());
+    assert!(serde_json::from_str::<crate::Annotations>("[]").is_err());
+    assert!(serde_json::from_str::<Icon>(r#"["emoji","x"]"#).is_err());
+    assert!(serde_json::from_str::<Mention>(r#"["page"]"#).is_err());
+}
+
+#[test]
+fn only_discriminator_fields_require_string_tags() -> serde_json::Result<()> {
+    let equation = from_value::<crate::Equation>(json!({"expression":"x", "type":null}))?;
+    assert_eq!(equation.expression, "x");
+    assert!(from_value::<crate::LinkTarget>(json!({"type":0, "page_id":"p"})).is_err());
+    Ok(())
+}
+
+#[test]
+fn standalone_notion_tokens_require_strings() -> serde_json::Result<()> {
+    assert!(serde_json::from_str::<Color>(r#"{"blue":null}"#).is_err());
+    assert!(serde_json::from_str::<ListFormat>(r#"{"roman":null}"#).is_err());
+    assert_eq!(serde_json::from_str::<Color>(r#""blue""#)?, Color::Blue);
+    assert_eq!(
+        serde_json::from_str::<ListFormat>(r#""roman""#)?,
+        ListFormat::Roman
+    );
+    assert_eq!(
+        serde_json::from_str::<Color>(r#""future""#)?,
+        Color::Unknown
+    );
+    assert_eq!(
+        serde_json::from_str::<ListFormat>(r#""future""#)?,
+        ListFormat::Unknown
+    );
+    Ok(())
+}
+
+#[test]
+fn standalone_block_kinds_require_matching_wire_keys() {
+    for wire in [
+        json!(["divider", {}]),
+        json!(["paragraph", {"rich_text":[]}]),
+        json!({"type":"transcription","meeting_notes":{}}),
+        json!({"type":"meeting_notes","transcription":{}}),
+    ] {
+        assert!(from_value::<BlockKind>(wire.clone()).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn column_width_is_not_an_object() {
+    let wire = r#"{"object":"block","id":"a","type":"column","column":{"width_ratio":{"$serde_json::private::Number":"0.35"}}}"#;
+    assert!(serde_json::from_str::<BlockKind>(wire).is_err());
+    assert!(serde_json::from_str::<Block>(wire).is_err());
+}
+
+#[test]
+fn known_block_payloads_must_be_objects() {
+    for kind in ["divider", "breadcrumb", "tab", "column_list"] {
+        for wire in [
+            json!({"type":kind}),
+            json!({"type":kind, kind:42}),
+            json!({"type":kind, kind:[]}),
+        ] {
+            assert!(from_value::<BlockKind>(wire.clone()).is_err(), "{wire}");
+        }
+    }
+    for wire in [
+        json!({"type":"column","column":0.5}),
+        json!({"type":"equation","equation":["x"]}),
+        json!({"type":"paragraph","paragraph":[[],"default",null]}),
+        json!({"type":"link_to_page","link_to_page":["page_id","page"]}),
+    ] {
+        assert!(from_value::<BlockKind>(wire.clone()).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn buffered_payloads_reject_invalid_nested_types() {
+    for wire in [
+        json!({"type":"callout","callout":{"rich_text":[],"icon":{"type":0,"emoji":"x"}}}),
+        json!({"type":"image","image":{"type":"external","external":["bad"]}}),
+        json!({"type":"paragraph","paragraph":{"rich_text":[],"color":{"blue":null}}}),
+        json!({"type":"meeting_notes","meeting_notes":{"children":[null,null,null]}}),
+        json!({"type":"synced_block","synced_block":{"synced_from":["a"]}}),
+        json!({"type":"table","table":{"table_width":1,"has_row_header":false,
+            "has_column_header":false,"merged_cells":[[0,0,1,1]]}}),
+    ] {
+        assert!(from_value::<BlockKind>(wire.clone()).is_err(), "{wire}");
+    }
+    for run in [
+        json!({"type":0,"plain_text":"x","text":{"content":"x"}}),
+        json!({"type":"text","plain_text":"x","text":["x",null]}),
+        json!({"type":"mention","plain_text":"x","mention":{"type":0}}),
+        json!({"type":"equation","plain_text":"x","equation":["x"]}),
+    ] {
+        let wire = json!({"type":"paragraph","paragraph":{"rich_text":[run]}});
+        assert!(from_value::<BlockKind>(wire).is_err(), "{run}");
+    }
+}
+
+#[test]
 fn rejects_non_block_objects() {
     assert!(from_value::<Block>(json!({"object":"page","id":"p","type":"page"})).is_err());
 }

@@ -1,71 +1,193 @@
-use std::num::NonZeroU32;
+use std::{collections::BTreeMap, fmt, marker::PhantomData, num::NonZeroU32};
 
-use serde::Deserialize;
+use serde::de::{DeserializeOwned, Error as _, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
-use crate::{Color, Equation, Icon, Link, Media, RichText};
+use crate::{Color, Equation, Icon, Link, Media, RichText, wire};
 
 /// The renderable fields of a full Notion block response. Audit metadata
 /// and parent objects are ignored. Descendants are separate block responses.
 ///
 /// An ID-only response lacks a `type` and cannot deserialize as a full block.
 /// An unfamiliar `type` becomes [`BlockKind::Unknown`].
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     /// Block identifier as returned by Notion.
     pub id: String,
     /// Whether the children endpoint has nested content for this block.
-    #[serde(default)]
     pub has_children: bool,
     /// Whether the block is in the trash.
-    #[serde(default)]
     pub in_trash: bool,
     /// Content selected by the response's `type` field.
-    #[serde(flatten, deserialize_with = "block_kind")]
     pub kind: BlockKind,
 }
 
-// Check the outer object before accepting an unfamiliar block type.
-fn block_kind<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BlockKind, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(tag = "object", rename_all = "snake_case")]
-    enum Object {
-        Block(BlockKind),
-    }
-
-    let Object::Block(kind) = Object::deserialize(input)?;
-    Ok(kind)
+// Read metadata directly for accurate error locations. Only payloads need
+// buffering: their matching type may appear later in the response.
+#[derive(Default)]
+struct Fields {
+    object: Option<String>,
+    id: Option<String>,
+    has_children: Option<bool>,
+    in_trash: Option<bool>,
+    tag: Option<String>,
+    payloads: BTreeMap<String, wire::Json>,
 }
 
-/// Notion puts the payload under a key matching `type`. This enum can also
-/// be deserialized on its own when the block ID is stored separately.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum BlockKind {
+impl Fields {
+    fn payload<T: DeserializeOwned>(&self, key: &'static str) -> serde_json::Result<T> {
+        let raw = self
+            .payloads
+            .get(key)
+            .ok_or_else(|| serde_json::Error::missing_field(key))?;
+        raw.decode(key, PhantomData::<T>)
+    }
+}
+
+struct BlockVisitor<T> {
+    full: bool,
+    finish: fn(Fields) -> serde_json::Result<T>,
+}
+
+impl<'de, T> Visitor<'de> for BlockVisitor<T> {
+    type Value = T;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a Notion block object")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<T, M::Error> {
+        fn read<'de, M: MapAccess<'de>, T: Deserialize<'de>>(
+            map: &mut M,
+            slot: &mut Option<T>,
+            key: &'static str,
+        ) -> Result<(), M::Error> {
+            if slot.is_some() {
+                return Err(M::Error::duplicate_field(key));
+            }
+            *slot = Some(map.next_value()?);
+            Ok(())
+        }
+
+        let mut fields = Fields::default();
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "type" => read(&mut map, &mut fields.tag, "type")?,
+                "object" if self.full => read(&mut map, &mut fields.object, "object")?,
+                "id" if self.full => read(&mut map, &mut fields.id, "id")?,
+                "has_children" if self.full => {
+                    read(&mut map, &mut fields.has_children, "has_children")?
+                }
+                "in_trash" if self.full => read(&mut map, &mut fields.in_trash, "in_trash")?,
+                name if BlockKind::is_payload(name) => {
+                    if fields.payloads.insert(key, map.next_value()?).is_some() {
+                        return Err(M::Error::custom("duplicate block payload"));
+                    }
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        (self.finish)(fields).map_err(M::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for Block {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(BlockVisitor {
+            full: true,
+            finish: |fields| {
+                if fields.object.as_deref() != Some("block") {
+                    return Err(serde_json::Error::custom("expected a block object"));
+                }
+                let kind = BlockKind::decode(&fields)?;
+                Ok(Self {
+                    id: fields
+                        .id
+                        .ok_or_else(|| serde_json::Error::missing_field("id"))?,
+                    has_children: fields.has_children.unwrap_or_default(),
+                    in_trash: fields.in_trash.unwrap_or_default(),
+                    kind,
+                })
+            },
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for BlockKind {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(BlockVisitor {
+            full: false,
+            finish: |fields| Self::decode(&fields),
+        })
+    }
+}
+
+// Share one list of variants between the public API and its map-only decoder.
+// The legacy transcription wire format has its own tag/payload pair, not two
+// independent aliases that also accept mismatched keys.
+macro_rules! block_kinds {
+    ($(
+        #[doc = $doc:literal]
+        $variant:ident $(($marker:ident))? $({ #[doc = $field_doc:literal] $key:ident: $payload:ty, })?,
+    )*) => {
+        /// Notion puts the payload under a key matching `type`. This enum can also
+        /// be deserialized on its own when the block ID is stored separately.
+        #[derive(Clone, Debug, PartialEq)]
+        pub enum BlockKind {
+            $(#[doc = $doc] $variant $({ #[doc = $field_doc] $key: $payload })?,)*
+            /// A new discriminator should not prevent reading the rest of a page.
+            Unknown,
+        }
+
+        impl BlockKind {
+            fn is_payload(key: &str) -> bool {
+                matches!(key, "transcription" $( $(| stringify!($key))? $(| stringify!($marker))? )*)
+            }
+
+            fn decode(fields: &Fields) -> serde_json::Result<Self> {
+                let tag = fields.tag.as_deref().ok_or_else(|| serde_json::Error::missing_field("type"))?;
+                Ok(match tag {
+                    $(
+                        $(stringify!($key) => Self::$variant { $key: fields.payload(stringify!($key))? },)?
+                        $(stringify!($marker) => {
+                            fields.payload::<BTreeMap<String, IgnoredAny>>(stringify!($marker))?;
+                            Self::$variant
+                        },)?
+                    )*
+                    "transcription" => Self::MeetingNotes {
+                        meeting_notes: fields.payload("transcription")?,
+                    },
+                    _ => Self::Unknown,
+                })
+            }
+        }
+    };
+}
+
+block_kinds! {
     /// A paragraph, also used as a label inside a tab.
     Paragraph {
         /// Body text or tab label and optional icon.
         paragraph: TextWithIcon,
     },
     /// A level-one heading.
-    #[serde(rename = "heading_1")]
     Heading1 {
         /// Heading text, color, and toggle behavior.
         heading_1: Heading,
     },
     /// A level-two heading.
-    #[serde(rename = "heading_2")]
     Heading2 {
         /// Heading text, color, and toggle behavior.
         heading_2: Heading,
     },
     /// A level-three heading.
-    #[serde(rename = "heading_3")]
     Heading3 {
         /// Heading text, color, and toggle behavior.
         heading_3: Heading,
     },
     /// A level-four heading.
-    #[serde(rename = "heading_4")]
     Heading4 {
         /// Heading text, color, and toggle behavior.
         heading_4: Heading,
@@ -131,18 +253,18 @@ pub enum BlockKind {
         callout: TextWithIcon,
     },
     /// A horizontal separator.
-    Divider,
+    Divider(divider),
     /// A trail of ancestor pages.
-    Breadcrumb,
+    Breadcrumb(breadcrumb),
     /// An index derived from page headings.
     TableOfContents {
         /// Index display color.
         table_of_contents: TableOfContents,
     },
     /// A tabbed container whose paragraph children label individual tabs.
-    Tab,
+    Tab(tab),
     /// A horizontal group of columns.
-    ColumnList,
+    ColumnList(column_list),
     /// One column of a multi-column layout.
     Column {
         /// Relative column width.
@@ -164,10 +286,8 @@ pub enum BlockKind {
         table_row: TableRow,
     },
     /// Meeting notes, also returned as `transcription` by older API versions.
-    #[serde(alias = "transcription")]
     MeetingNotes {
         /// Title, processing status, and related block IDs.
-        #[serde(alias = "transcription")]
         meeting_notes: MeetingNotes,
     },
     /// A custom component embedded in the document.
@@ -225,245 +345,228 @@ pub enum BlockKind {
         /// Original type information, when available.
         unsupported: Unsupported,
     },
-    /// A new discriminator should not prevent reading the rest of a page.
-    #[serde(other)]
-    Unknown,
 }
 
-/// Text and block color shared by bullets, quotes, and toggles.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct TextBlock {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Foreground or background color of the block.
-    #[serde(default)]
-    pub color: Color,
+wire::payloads! {
+    /// Text and block color shared by bullets, quotes, and toggles.
+    pub struct TextBlock {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Foreground or background color of the block.
+        #[serde(default)]
+        pub color: Color,
+    }
+
+    /// A paragraph or callout, including the optional icon of a tab label.
+    pub struct TextWithIcon {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Foreground or background color of the block.
+        #[serde(default)]
+        pub color: Color,
+        /// Leading icon, if present.
+        pub icon: Option<Icon>,
+    }
+
+    /// Heading content. The enclosing [`BlockKind`] determines its level.
+    pub struct Heading {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Foreground or background color of the block.
+        #[serde(default)]
+        pub color: Color,
+        /// Whether the heading can collapse its children.
+        #[serde(default)]
+        pub is_toggleable: bool,
+    }
+
+    /// One ordered list item, with optional numbering overrides.
+    pub struct NumberedListItem {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Foreground or background color of the block.
+        #[serde(default)]
+        pub color: Color,
+        /// First number for a list that starts at a custom index.
+        pub list_start_index: Option<NonZeroU32>,
+        /// Numbering style when specified by Notion.
+        pub list_format: Option<ListFormat>,
+    }
+
+    /// A task with a checkbox and a rich text label.
+    pub struct ToDo {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Foreground or background color of the block.
+        #[serde(default)]
+        pub color: Color,
+        /// Whether the task is complete.
+        #[serde(default)]
+        pub checked: bool,
+    }
+
+    /// The label of a legacy template button.
+    pub struct Template {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+    }
+
+    /// A shared subtree or a reference to its source.
+    pub struct SyncedBlock {
+        /// `None` for the original block, otherwise a pointer to the original.
+        pub synced_from: Option<BlockReference>,
+    }
+
+    /// A reference to another block without its contents.
+    pub struct BlockReference {
+        /// ID of the referenced block.
+        pub block_id: String,
+    }
+
+    /// The visible title of a nested page or database.
+    pub struct Child {
+        /// Title shown for the linked child.
+        pub title: String,
+    }
+
+    /// Source text and display options for a code block.
+    pub struct Code {
+        /// Inline content in reading order.
+        pub rich_text: Vec<RichText>,
+        /// Syntax highlighting language as named by Notion.
+        pub language: String,
+        /// Caption runs in reading order.
+        #[serde(default)]
+        pub caption: Vec<RichText>,
+    }
+
+    /// Styling for a generated list of headings.
+    pub struct TableOfContents {
+        /// Foreground or background color of the block.
+        pub color: Color,
+    }
+
+    /// Layout of one child of a column list.
+    pub struct Column {
+        /// Absent for an equally sized column.
+        #[serde(default, deserialize_with = "width_ratio")]
+        pub width_ratio: Option<f64>,
+    }
 }
 
-/// A paragraph or callout, including the optional icon of a tab label.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct TextWithIcon {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Foreground or background color of the block.
-    #[serde(default)]
-    pub color: Color,
-    /// Leading icon, if present.
-    pub icon: Option<Icon>,
+wire::tokens! {
+    /// The style of an ordered list marker.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ListFormat {
+        /// Decimal numerals.
+        Numbers,
+        /// Alphabetic markers.
+        Letters,
+        /// Roman numerals.
+        Roman,
+    }
 }
 
-/// Heading content. The enclosing [`BlockKind`] determines its level.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Heading {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Foreground or background color of the block.
-    #[serde(default)]
-    pub color: Color,
-    /// Whether the heading can collapse its children.
-    #[serde(default)]
-    pub is_toggleable: bool,
+fn width_ratio<'de, D: Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+    Ok(Option::<wire::Real>::deserialize(input)?.map(|n| n.0))
 }
 
-/// One ordered list item, with optional numbering overrides.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct NumberedListItem {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Foreground or background color of the block.
-    #[serde(default)]
-    pub color: Color,
-    /// First number for a list that starts at a custom index.
-    pub list_start_index: Option<NonZeroU32>,
-    /// Numbering style when specified by Notion.
-    pub list_format: Option<ListFormat>,
-}
+wire::payloads! {
+    /// The resource referenced by a link-to-page block.
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum LinkTarget {
+        /// A page link.
+        PageId {
+            /// ID of the destination page.
+            page_id: String,
+        },
+        /// A database link.
+        DatabaseId {
+            /// ID of the destination database.
+            database_id: String,
+        },
+        /// A comment link.
+        CommentId {
+            /// ID of the destination comment.
+            comment_id: String,
+        },
+        /// A destination type not yet recognized by this crate.
+        #[serde(other)]
+        Unknown,
+    }
 
-/// The style of an ordered list marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ListFormat {
-    /// Decimal numerals.
-    Numbers,
-    /// Alphabetic markers.
-    Letters,
-    /// Roman numerals.
-    Roman,
-    /// A numbering scheme not yet recognized by this crate.
-    #[serde(other)]
-    Unknown,
-}
+    /// Table layout. Cell contents live in separate [`TableRow`] blocks.
+    pub struct Table {
+        /// Number of columns in each row.
+        pub table_width: NonZeroU32,
+        /// The first row contains column headings.
+        pub has_column_header: bool,
+        /// The first column contains row headings.
+        pub has_row_header: bool,
+        /// Ranges that span multiple rows or columns.
+        #[serde(default)]
+        pub merged_cells: Vec<MergedCell>,
+    }
 
-/// A task with a checkbox and a rich text label.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct ToDo {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Foreground or background color of the block.
-    #[serde(default)]
-    pub color: Color,
-    /// Whether the task is complete.
-    #[serde(default)]
-    pub checked: bool,
-}
+    /// A rectangular range anchored at its top-left cell.
+    pub struct MergedCell {
+        /// Zero-based row of the anchor cell.
+        pub row_index: u32,
+        /// Zero-based column of the anchor cell.
+        pub column_index: u32,
+        /// Number of rows covered, including the anchor.
+        pub row_span: NonZeroU32,
+        /// Number of columns covered, including the anchor.
+        pub column_span: NonZeroU32,
+    }
 
-/// The label of a legacy template button.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Template {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-}
+    /// Cells of a single row, in column order.
+    pub struct TableRow {
+        /// Each cell is a sequence of runs. Empty cells retain their position.
+        pub cells: Vec<Vec<RichText>>,
+    }
 
-/// A shared subtree or a reference to its source.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct SyncedBlock {
-    /// `None` for the original block, otherwise a pointer to the original.
-    pub synced_from: Option<BlockReference>,
-}
+    /// Meeting metadata and links to generated content.
+    pub struct MeetingNotes {
+        /// Meeting title in reading order.
+        #[serde(default)]
+        pub title: Vec<RichText>,
+        /// Transcription or summary processing state reported by Notion.
+        pub status: Option<String>,
+        /// References to meeting content, if available.
+        pub children: Option<MeetingBlocks>,
+    }
 
-/// A reference to another block without its contents.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct BlockReference {
-    /// ID of the referenced block.
-    pub block_id: String,
-}
+    /// Meeting notes reference related blocks by ID rather than embedding them.
+    pub struct MeetingBlocks {
+        /// Block containing the generated summary.
+        pub summary_block_id: Option<String>,
+        /// Block containing meeting notes.
+        pub notes_block_id: Option<String>,
+        /// Block containing the transcript.
+        pub transcript_block_id: Option<String>,
+    }
 
-/// The visible title of a nested page or database.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Child {
-    /// Title shown for the linked child.
-    pub title: String,
-}
+    /// Display information for a custom block or custom page.
+    pub struct CustomBlock {
+        /// Display title of the custom block or page.
+        pub title: String,
+        /// ID of the custom definition when supplied.
+        pub definition_id: Option<String>,
+    }
 
-/// Source text and display options for a code block.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Code {
-    /// Inline content in reading order.
-    pub rich_text: Vec<RichText>,
-    /// Syntax highlighting language as named by Notion.
-    pub language: String,
-    /// Caption runs in reading order.
-    #[serde(default)]
-    pub caption: Vec<RichText>,
-}
+    /// An embedded or bookmarked resource and its caption.
+    pub struct Bookmark {
+        /// Destination of the bookmark or embed.
+        pub url: String,
+        /// Caption runs in reading order.
+        #[serde(default)]
+        pub caption: Vec<RichText>,
+    }
 
-/// Styling for a generated list of headings.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct TableOfContents {
-    /// Foreground or background color of the block.
-    pub color: Color,
-}
-
-/// Layout of one child of a column list.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Column {
-    /// Absent for an equally sized column.
-    pub width_ratio: Option<f64>,
-}
-
-/// The resource referenced by a link-to-page block.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum LinkTarget {
-    /// A page link.
-    PageId {
-        /// ID of the destination page.
-        page_id: String,
-    },
-    /// A database link.
-    DatabaseId {
-        /// ID of the destination database.
-        database_id: String,
-    },
-    /// A comment link.
-    CommentId {
-        /// ID of the destination comment.
-        comment_id: String,
-    },
-    /// A destination type not yet recognized by this crate.
-    #[serde(other)]
-    Unknown,
-}
-
-/// Table layout. Cell contents live in separate [`TableRow`] blocks.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Table {
-    /// Number of columns in each row.
-    pub table_width: NonZeroU32,
-    /// The first row contains column headings.
-    pub has_column_header: bool,
-    /// The first column contains row headings.
-    pub has_row_header: bool,
-    /// Ranges that span multiple rows or columns.
-    #[serde(default)]
-    pub merged_cells: Vec<MergedCell>,
-}
-
-/// A rectangular range anchored at its top-left cell.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct MergedCell {
-    /// Zero-based row of the anchor cell.
-    pub row_index: u32,
-    /// Zero-based column of the anchor cell.
-    pub column_index: u32,
-    /// Number of rows covered, including the anchor.
-    pub row_span: NonZeroU32,
-    /// Number of columns covered, including the anchor.
-    pub column_span: NonZeroU32,
-}
-
-/// Cells of a single row, in column order.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct TableRow {
-    /// Each cell is a sequence of runs. Empty cells retain their position.
-    pub cells: Vec<Vec<RichText>>,
-}
-
-/// Meeting metadata and links to generated content.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct MeetingNotes {
-    /// Meeting title in reading order.
-    #[serde(default)]
-    pub title: Vec<RichText>,
-    /// Transcription or summary processing state reported by Notion.
-    pub status: Option<String>,
-    /// References to meeting content, if available.
-    pub children: Option<MeetingBlocks>,
-}
-
-/// Meeting notes reference related blocks by ID rather than embedding them.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct MeetingBlocks {
-    /// Block containing the generated summary.
-    pub summary_block_id: Option<String>,
-    /// Block containing meeting notes.
-    pub notes_block_id: Option<String>,
-    /// Block containing the transcript.
-    pub transcript_block_id: Option<String>,
-}
-
-/// Display information for a custom block or custom page.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct CustomBlock {
-    /// Display title of the custom block or page.
-    pub title: String,
-    /// ID of the custom definition when supplied.
-    pub definition_id: Option<String>,
-}
-
-/// An embedded or bookmarked resource and its caption.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Bookmark {
-    /// Destination of the bookmark or embed.
-    pub url: String,
-    /// Caption runs in reading order.
-    #[serde(default)]
-    pub caption: Vec<RichText>,
-}
-
-/// Details Notion supplies in place of a block it cannot expose.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Unsupported {
-    /// Original block type, if disclosed by Notion.
-    pub block_type: Option<String>,
+    /// Details Notion supplies in place of a block it cannot expose.
+    pub struct Unsupported {
+        /// Original block type, if disclosed by Notion.
+        pub block_type: Option<String>,
+    }
 }
