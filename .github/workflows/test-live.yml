@@ -1,17 +1,33 @@
 name: Live Notion tests
 
 on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Supersede stale revisions without canceling another PR or a manual run.
+concurrency:
+  group: test-live-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-live:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    concurrency: test-live
+    # All runs share one Notion integration and its rate limit.
+    concurrency:
+      group: test-live
+      queue: max
     environment:
       name: test-live
       deployment: false
