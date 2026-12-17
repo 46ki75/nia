@@ -123,16 +123,53 @@ async fn partial_and_future_blocks_do_not_hide_other_content() -> Result<(), Fet
 #[tokio::test]
 async fn malformed_full_blocks_are_not_treated_as_partial() {
     let server = MockServer::start().await;
+    for child in [
+        json!({"object":{"block":null},"id":"bad"}),
+        json!(["block", "bad"]),
+        json!({"object":"block","id":"bad","type":"meeting_notes","transcription":{}}),
+        json!({"object":"block","id":"bad","type":"paragraph","paragraph":{}}),
+        json!({"object":"block","id":"bad","type":"divider","divider":42}),
+        json!({"object":"block","id":"bad","type":"column","column":0.5}),
+        json!({"object":"block","id":"bad","type":"column","column":{
+            "width_ratio":{"$serde_json::private::Number":"0.35"}
+        }}),
+        json!({"object":"block","id":"bad","type":"equation","equation":["x"]}),
+        json!({"object":"block","id":"bad","type":17,"divider":{}}),
+        json!({"object":0,"id":"bad","type":"divider","divider":{}}),
+    ] {
+        let _mock = children("root", None)
+            .respond_with(page(json!([child]), None))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let result = fetch_descendants(&server.uri(), TOKEN, "root").await;
+        assert!(matches!(result, Err(FetchError::Decode)), "{child}");
+    }
+}
+
+#[tokio::test]
+async fn decode_failures_do_not_log_private_content() {
+    let server = MockServer::start().await;
+    let title = "synthetic private meeting title";
     children("root", None)
         .respond_with(page(
-            json!([{"object":"block","id":"bad","type":"paragraph","paragraph":{}}]),
+            json!([{
+                "object":"block", "id":"a", "type":"meeting_notes",
+                "meeting_notes": {"title":title}
+            }]),
             None,
         ))
         .expect(1)
         .mount(&server)
         .await;
-    let result = fetch_descendants(&server.uri(), TOKEN, "root").await;
-    assert!(matches!(result, Err(FetchError::Request(e)) if e.is_decode()));
+
+    let Err(error) = fetch_descendants(&server.uri(), TOKEN, "root").await else {
+        panic!("expected a decoding error");
+    };
+    assert!(matches!(error, FetchError::Decode));
+    let logged: Box<dyn std::error::Error> = error.into();
+    assert!(!format!("{logged:?}").contains(title));
+    assert!(!logged.to_string().contains(title));
 }
 
 #[tokio::test]

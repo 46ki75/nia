@@ -10,14 +10,28 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum FetchError {
-    #[error("could not request or decode Notion block children")]
-    Request(#[from] reqwest::Error),
+    #[error("could not request Notion block children")]
+    Request,
+    #[error("could not decode Notion block children")]
+    Decode,
     #[error("Notion returned HTTP {0}")]
     Status(StatusCode),
     #[error("has_more requires a nonempty next_cursor")]
     MissingCursor,
     #[error("Notion repeated a pagination cursor")]
     RepeatedCursor,
+}
+
+// The test harness prints Debug on failure. Even without the request URL,
+// reqwest's error source can include values from a private Notion response.
+impl From<reqwest::Error> for FetchError {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_decode() {
+            Self::Decode
+        } else {
+            Self::Request
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -27,23 +41,40 @@ struct ChildrenPage {
     next_cursor: Option<String>,
 }
 
-// The API can return ID-only objects. Never let a malformed full block
-// (with a type or payload) fall through to the partial case.
+// Parse full blocks directly: untagged buffering can erase the distinction
+// between objects and arbitrary-precision decimals. Only ID-only objects
+// may fall back to the partial case.
 #[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(try_from = "Box<serde_json::value::RawValue>")]
 enum Child {
     Full(Box<Block>),
-    Partial {
-        #[serde(rename = "object")]
-        _object: BlockObject,
-        id: String,
-    },
+    Partial(String),
 }
 
-#[derive(Deserialize)]
-enum BlockObject {
-    #[serde(rename = "block")]
-    Block,
+impl TryFrom<Box<serde_json::value::RawValue>> for Child {
+    type Error = serde_json::Error;
+
+    fn try_from(raw: Box<serde_json::value::RawValue>) -> Result<Self, Self::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Partial {
+            object: String,
+            id: String,
+        }
+
+        match serde_json::from_str(raw.get()) {
+            Ok(block) => Ok(Self::Full(block)),
+            Err(error) => {
+                if raw.get().starts_with('{')
+                    && let Ok(partial) = serde_json::from_str::<Partial>(raw.get())
+                    && partial.object == "block"
+                {
+                    return Ok(Self::Partial(partial.id));
+                }
+                Err(error)
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -69,10 +100,10 @@ async fn children_page(
         if let Some(cursor) = cursor {
             request = request.query(&[("start_cursor", cursor)]);
         }
-        let response = request.send().await.map_err(reqwest::Error::without_url)?;
+        let response = request.send().await?;
         let status = response.status();
         if status.is_success() {
-            return Ok(response.json().await.map_err(reqwest::Error::without_url)?);
+            return Ok(response.json().await?);
         }
         if retries == 3 || !(status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) {
             return Err(FetchError::Status(status));
@@ -126,7 +157,7 @@ pub async fn fetch_descendants(
                         }
                         result.blocks.push(*block);
                     }
-                    Child::Partial { id, .. } => result.partial_ids.push(id),
+                    Child::Partial(id) => result.partial_ids.push(id),
                 }
             }
 
