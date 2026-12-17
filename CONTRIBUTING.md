@@ -24,6 +24,7 @@ credentials.
 | `mise run --silent test` | All non-live tests with nextest, then doctests with Cargo. |
 | `mise run --silent test:junit` | Export unit and hermetic test results as JUnit XML. |
 | `mise run --silent coverage` | Export HTML and LCOV reports from unit and hermetic tests. |
+| `mise run --silent publish:dry-run` | Package and build `nia` against crates.io without uploading. |
 | `mise run --silent check:quick` | Rust formatting check and Clippy. |
 | `mise run --silent check` | Rust formatting, Clippy, workflow and license checks, and all non-live tests. |
 | `mise run --silent test:live` | Only the ignored live tests against the real Notion API. |
@@ -119,3 +120,40 @@ to read every page of results for the root and each nested block with children.
 It counts ID-only responses separately and follows children of unknown block
 types. Malformed known blocks fail the test. The test does not fetch the root
 itself or download media. All requests are read-only.
+
+## Publishing a release
+
+The [publish workflow](.github/workflows/publish.yml) runs on new `vMAJOR.MINOR.PATCH`
+tags. Pushing a matching tag requests a real release, not a rehearsal.
+
+### One-time setup
+
+1. Protect `main` and restrict creation of `v*` tags to release maintainers.
+   Block tag updates and deletions. The workflow runs from the tagged commit.
+2. Create the `crates-io` GitHub environment. Allow deployments only from `v*`
+   tags and require a reviewer to approve the tagged commit.
+3. In the `nia` crate settings, add a GitHub [Trusted Publisher](https://crates.io/docs/trusted-publishing)
+   with owner `46ki75`, repository `nia`, workflow `publish.yml`, and environment
+   `crates-io`. No crates.io API token belongs in GitHub secrets.
+
+### Release steps
+
+1. Update `version` in `crates/nia/Cargo.toml` and the installation example in
+   `README.md`. Run `cargo check -p nia` to refresh `Cargo.lock`. Commit these
+   changes and merge the PR after CI passes, including the publishing dry run.
+2. Check out the verified merge commit on `main`. Tag and push that commit.
+   For example, for version `0.0.2`:
+
+   ```sh
+   git tag -a v0.0.2 -m "Release v0.0.2"
+   git push origin refs/tags/v0.0.2
+   ```
+
+3. The workflow checks that the commit is on `main` and the tag matches `nia`,
+   then runs `check` and the dry run. Review the commit before approving the
+   `crates-io` deployment. The publish job exchanges a GitHub OIDC token for a
+   short-lived crates.io token. A separate job creates the GitHub Release with
+   generated notes.
+
+If only the GitHub Release fails, rerun the failed job, not the entire workflow.
+A published crates.io version cannot be overwritten.

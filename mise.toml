@@ -95,6 +95,11 @@ run = [
   { task = "test:doc" },
 ]
 
+[tasks."publish:dry-run"]
+description = "Package and verify nia for crates.io without uploading"
+env = { NOTION_API_KEY = false, BLOCK_ID = false, CARGO_REGISTRY_TOKEN = false, CARGO_REGISTRIES_CRATES_IO_TOKEN = false }
+run = "cargo publish --dry-run --locked -p nia --registry crates-io"
+
 [tasks.coverage]
 description = "Run non-live tests with nextest and export HTML and LCOV coverage reports"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }

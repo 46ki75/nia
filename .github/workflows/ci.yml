@@ -43,6 +43,8 @@ jobs:
             task: test:unit
           - name: Hermetic integration tests
             task: test:hermetic
+          - name: Publishing dry run
+            task: publish:dry-run
           - name: Coverage
             task: coverage
     steps:
