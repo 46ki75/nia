@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Refresh the pinned Elmethis component schema from npm"
+#MISE env={ NOTION_API_KEY = false, BLOCK_ID = false }
+set -euo pipefail
+
+release=0.3.0
+catalog=0.1
+integrity='sha512-ZFQa30lAFltBTVQKb4F4MoLhoqqyp5cWr5Yvz59nefi3Sm8YX6GiJdvUdV35wkG5qxQ5J/DWNKhWCkw/+b3fng=='
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsS --max-time 60 -o "$tmp/package.tgz" \
+  "https://registry.npmjs.org/@elmethis/json-render/-/json-render-$release.tgz"
+digest=$(openssl dgst -sha512 -binary "$tmp/package.tgz" | openssl base64 -A)
+if [[ "sha512-$digest" != "$integrity" ]]; then
+  echo 'Elmethis package integrity check failed' >&2
+  exit 1
+fi
+
+schema=elmethis-block-component.schema.json
+tar -xOzf "$tmp/package.tgz" "package/dist/schemas/v$catalog/$schema" > "$tmp/$schema"
+tar -xOzf "$tmp/package.tgz" package/LICENSE > "$tmp/LICENSE"
+mkdir -p crates/nia/schemas
+cp "$tmp/$schema" "$tmp/LICENSE" crates/nia/schemas/

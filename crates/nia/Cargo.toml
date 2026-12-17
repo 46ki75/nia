@@ -3,17 +3,26 @@ name = "nia"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Notion block types for rendering documents"
+description = "Notion block responses and Elmethis JSON Render components"
 
 [lints]
 workspace = true
 
-[dependencies]
+[build-dependencies]
+heck = "0.5"
+proc-macro2 = "1"
+quote = "1"
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dependencies]
+regex-lite = "0.1"
+serde = { workspace = true, features = ["derive"] }
+# Preserve integral decimal literals up to JavaScript's maximum safe integer.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
-serde_json.workspace = true
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "time"] }
 wiremock = "0.6"

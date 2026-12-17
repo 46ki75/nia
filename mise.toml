@@ -50,9 +50,9 @@ env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = "cargo nextest run --locked --workspace --lib"
 
 [tasks."test:hermetic"]
-description = "Check Notion block fixtures and the test client against local HTTP stubs"
+description = "Check Notion fixtures, local HTTP stubs, and Elmethis components"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
-run = "cargo nextest run --locked --workspace --test hermetic"
+run = "cargo nextest run --locked --workspace --test hermetic --test elmethis"
 
 [tasks."test:junit"]
 description = "Export unit and hermetic test results as JUnit XML"

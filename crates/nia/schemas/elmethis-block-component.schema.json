@@ -1,0 +1,1219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://46ki75.github.io/elmethis/json-render/v0.1/elmethis-block-component.schema.json",
+  "title": "Component",
+  "$defs": {
+    "ColumnProps": {
+      "type": "object",
+      "properties": {
+        "align": {
+          "type": "string",
+          "enum": [
+            "start",
+            "end",
+            "center",
+            "stretch"
+          ]
+        },
+        "justify": {
+          "type": "string",
+          "enum": [
+            "start",
+            "end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly"
+          ]
+        },
+        "widthRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "ColumnListProps": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "RowProps": {
+      "type": "object",
+      "properties": {
+        "align": {
+          "type": "string",
+          "enum": [
+            "start",
+            "end",
+            "center",
+            "stretch"
+          ]
+        },
+        "justify": {
+          "type": "string",
+          "enum": [
+            "start",
+            "end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RichTextProps": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "decoration": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "bold",
+              "italic",
+              "underline",
+              "strikethrough",
+              "code",
+              "kbd"
+            ]
+          }
+        },
+        "ruby": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^(?:#[\\da-fA-F]{3,8}|[a-zA-Z]+|[vV][aA][rR]\\(--[\\w-]+\\))$"
+        },
+        "backgroundColor": {
+          "type": "string",
+          "pattern": "^(?:#[\\da-fA-F]{3,8}|[a-zA-Z]+|[vV][aA][rR]\\(--[\\w-]+\\))$"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "LinkTextProps": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string",
+          "minLength": 1
+        },
+        "favicon": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "text",
+        "href"
+      ],
+      "additionalProperties": false
+    },
+    "IconProps": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "HeadingProps": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "type": "number",
+              "const": 1
+            },
+            {
+              "type": "number",
+              "const": 2
+            },
+            {
+              "type": "number",
+              "const": 3
+            },
+            {
+              "type": "number",
+              "const": 4
+            },
+            {
+              "type": "number",
+              "const": 5
+            },
+            {
+              "type": "number",
+              "const": 6
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "ParagraphProps": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^(?:#[\\da-fA-F]{3,8}|[a-zA-Z]+|[vV][aA][rR]\\(--[\\w-]+\\))$"
+        },
+        "backgroundColor": {
+          "type": "string",
+          "pattern": "^(?:#[\\da-fA-F]{3,8}|[a-zA-Z]+|[vV][aA][rR]\\(--[\\w-]+\\))$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DividerProps": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "BlockQuoteProps": {
+      "type": "object",
+      "properties": {
+        "cite": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "CalloutProps": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "note",
+            "tip",
+            "important",
+            "warning",
+            "caution"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "NotionCalloutProps": {
+      "type": "object",
+      "properties": {
+        "icon": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "emoji"
+                },
+                "emoji": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "emoji"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "image"
+                },
+                "src": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "alt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "src"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "default",
+            "gray",
+            "red",
+            "orange",
+            "yellow",
+            "green",
+            "cyan",
+            "blue",
+            "purple",
+            "magenta"
+          ]
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "filled",
+            "outlined"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ListProps": {
+      "type": "object",
+      "properties": {
+        "style": {
+          "type": "string",
+          "enum": [
+            "unordered",
+            "ordered"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ListItemProps": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToDoProps": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "ToggleProps": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "open": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TableProps": {
+      "type": "object",
+      "properties": {
+        "caption": {
+          "type": "string"
+        },
+        "hasColumnHeader": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TableRowProps": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "TableCellProps": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "isHeader": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContentTabsProps": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "defaultValue": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContentTabLabelProps": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "ContentTabProps": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "CodeBlockProps": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "caption": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "KatexProps": {
+      "type": "object",
+      "properties": {
+        "expression": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "additionalProperties": false
+    },
+    "MermaidProps": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "BookmarkProps": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "favicon": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "BlockImageProps": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alt": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "height": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "caption": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "FileProps": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "filesize": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "AudioProps": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "autoPlay": {
+          "type": "boolean"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "seekStep": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "VideoProps": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "autoPlay": {
+          "type": "boolean"
+        },
+        "width": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "height": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "poster": {
+          "type": "string",
+          "minLength": 1
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "caption": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "HtmlProps": {
+      "type": "object",
+      "properties": {
+        "html": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "height": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "UnsupportedProps": {
+      "type": "object",
+      "properties": {
+        "details": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "Vertical stack of blocks. Use as the document root or a weighted column in ColumnList.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Column"
+        },
+        "props": {
+          "$ref": "#/$defs/ColumnProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Side-by-side Column children, sized by widthRatio.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ColumnList"
+        },
+        "props": {
+          "$ref": "#/$defs/ColumnListProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Horizontal row of blocks.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Row"
+        },
+        "props": {
+          "$ref": "#/$defs/RowProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Inline text run. Colors accept CSS names, hex or var(--token).",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "RichText"
+        },
+        "props": {
+          "$ref": "#/$defs/RichTextProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Inline link. Use HTTP(S) or relative URLs throughout the document.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "LinkText"
+        },
+        "props": {
+          "$ref": "#/$defs/LinkTextProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Small inline image.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Icon"
+        },
+        "props": {
+          "$ref": "#/$defs/IconProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Heading with plain text or inline children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Heading"
+        },
+        "props": {
+          "$ref": "#/$defs/HeadingProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Paragraph with plain text or RichText, LinkText and Icon children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Paragraph"
+        },
+        "props": {
+          "$ref": "#/$defs/ParagraphProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Horizontal section separator.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Divider"
+        },
+        "props": {
+          "$ref": "#/$defs/DividerProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Quoted blocks with an optional source URL.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "BlockQuote"
+        },
+        "props": {
+          "$ref": "#/$defs/BlockQuoteProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Alert with a severity icon.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Callout"
+        },
+        "props": {
+          "$ref": "#/$defs/CalloutProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Colored callout with an emoji or image icon.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "NotionCallout"
+        },
+        "props": {
+          "$ref": "#/$defs/NotionCalloutProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Bulleted or numbered list of ListItem children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "List"
+        },
+        "props": {
+          "$ref": "#/$defs/ListProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "List entry with text, inline children or nested blocks.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ListItem"
+        },
+        "props": {
+          "$ref": "#/$defs/ListItemProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Task with optional nested blocks. Bind checked to persist edits.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ToDo"
+        },
+        "props": {
+          "$ref": "#/$defs/ToDoProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Disclosure with a summary string or inline summary slot. Bind open to control it.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Toggle"
+        },
+        "props": {
+          "$ref": "#/$defs/ToggleProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "TableRow children form the body. Put heading rows in the header slot. hasColumnHeader promotes the first body column to row headers.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Table"
+        },
+        "props": {
+          "$ref": "#/$defs/TableProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "One row of TableCell children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "TableRow"
+        },
+        "props": {
+          "$ref": "#/$defs/TableRowProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Table cell containing plain text or inline children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "TableCell"
+        },
+        "props": {
+          "$ref": "#/$defs/TableCellProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "ContentTabLabel elements in the labels slot select ContentTab children by value. The initial value defaults to '0'.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ContentTabs"
+        },
+        "props": {
+          "$ref": "#/$defs/ContentTabsProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Tab button with text or inline children.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ContentTabLabel"
+        },
+        "props": {
+          "$ref": "#/$defs/ContentTabLabelProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Panel of blocks for the matching tab label.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ContentTab"
+        },
+        "props": {
+          "$ref": "#/$defs/ContentTabProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Source code with syntax highlighting and optional caption.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "CodeBlock"
+        },
+        "props": {
+          "$ref": "#/$defs/CodeBlockProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Display equation in KaTeX syntax without delimiters.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Katex"
+        },
+        "props": {
+          "$ref": "#/$defs/KatexProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Mermaid diagram source code.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Mermaid"
+        },
+        "props": {
+          "$ref": "#/$defs/MermaidProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Link preview with supplied metadata.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Bookmark"
+        },
+        "props": {
+          "$ref": "#/$defs/BookmarkProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Zoomable image with optional caption.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "BlockImage"
+        },
+        "props": {
+          "$ref": "#/$defs/BlockImageProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Downloadable file attachment.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "File"
+        },
+        "props": {
+          "$ref": "#/$defs/FileProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Audio player.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Audio"
+        },
+        "props": {
+          "$ref": "#/$defs/AudioProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Video with controls and optional poster and caption.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Video"
+        },
+        "props": {
+          "$ref": "#/$defs/VideoProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Sandboxed frame without scripts. Provide either html or src, never both.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Html"
+        },
+        "props": {
+          "$ref": "#/$defs/HtmlProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Placeholder for an unsupported source block.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "Unsupported"
+        },
+        "props": {
+          "$ref": "#/$defs/UnsupportedProps"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

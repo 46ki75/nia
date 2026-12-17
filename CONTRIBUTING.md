@@ -17,7 +17,7 @@ credentials.
 | Command | Scope |
 | --- | --- |
 | `mise run --silent test:unit` | Library unit tests. |
-| `mise run --silent test:hermetic` | Block fixtures and local HTTP tests with Wiremock. |
+| `mise run --silent test:hermetic` | Notion fixtures, local HTTP tests, and Elmethis component tests. |
 | `mise run --silent test` | All non-live tests with nextest, then doctests with Cargo. |
 | `mise run --silent test:junit` | Export unit and hermetic test results as JUnit XML. |
 | `mise run --silent coverage` | Export HTML and LCOV reports from unit and hermetic tests. |
@@ -65,6 +65,26 @@ Use synthetic data based on the [Notion block reference](https://developers.noti
 and the children endpoint's response schema. The `heading_2` fixture comes
 from the public block reference. Do not copy private page content, tokens,
 or signed URLs into fixtures.
+
+### Elmethis JSON Render catalog
+
+`crates/nia/build.rs` generates `nia::elmethis` from the checked-in
+[component schema](https://github.com/46ki75/elmethis/tree/main/packages/json-render#static-json-schema).
+It describes resolved `{type, props}` pairs. The flat spec schema leaves props
+open, and neither schema describes raw Notion responses.
+
+New components using existing property shapes need no generator changes.
+`crates/nia/build/schema.rs` defines the supported schema subset. If an upgrade
+introduces an unsupported constraint, extend the schema reader and Rust type
+mapping together and add a wire-format test in `crates/nia/tests/elmethis.rs`.
+
+To upgrade, set `release` and `integrity` in `.mise/tasks/catalog/update`
+using `npm view "@elmethis/json-render@$release" dist.integrity` for the
+chosen release. Set `catalog` to the desired format version, which is
+independent of the package version.
+Run `mise run --silent catalog:update` with `curl`, `openssl`, and `tar`, then
+`mise run --silent check`. Review and commit the schema and license in
+`crates/nia/schemas/`. Ordinary builds and tests never fetch the catalog.
 
 ### Live integration tests (optional)
 
