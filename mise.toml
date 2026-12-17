@@ -5,13 +5,18 @@ cargo-llvm-cov = "github:taiki-e/cargo-llvm-cov"
 cargo-nextest = "aqua:nextest-rs/nextest/cargo-nextest"
 
 [tools]
+cargo-deny = "0.22.3"
 cargo-llvm-cov = "0.9.1"
 cargo-nextest = "0.9.154"
+jactionlint = "2.7.2"
+zizmor = "1.33.1"
 
 [tool_config]
 locked = true
 
 [settings]
+# Prefer pinned Cargo subcommands over global installs in $CARGO_HOME/bin.
+activate_aggressive = true
 auto_install = false
 disable_tools = ["rust"]
 lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
@@ -21,11 +26,11 @@ lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
 _.path = { path = "{{env.CARGO_HOME | default(value=env.HOME ~ '/.cargo')}}/bin", position = "append" }
 
 [tasks.setup]
-description = "Install the pinned Rust toolchain and test tools, then fetch locked dependencies"
+description = "Install the Rust toolchain and development tools, then fetch locked dependencies"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = [
   "rustup toolchain install --no-self-update",
-  "mise install cargo-nextest cargo-llvm-cov",
+  "mise install cargo-deny cargo-llvm-cov cargo-nextest jactionlint zizmor",
   "cargo fetch --locked",
 ]
 
@@ -44,15 +49,33 @@ description = "Deny Clippy warnings across all Rust targets"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = "cargo clippy --locked --workspace --all-targets -- -D warnings"
 
+[tasks."lint:actions"]
+description = "Check GitHub Actions correctness and security with Jactionlint and Zizmor"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = [
+  "jactionlint --profile correctness --no-online --shellcheck= --pyflakes=",
+  "zizmor --offline --strict-collection .github/workflows",
+]
+
+[tasks.licenses]
+description = "Check workspace and dependency licenses with cargo-deny"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo deny --locked --workspace --all-features check licenses"
+
 [tasks."test:unit"]
 description = "Run library unit tests"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = "cargo nextest run --locked --workspace --lib"
 
 [tasks."test:hermetic"]
-description = "Check Notion block fixtures and the test client against local HTTP stubs"
+description = "Check Notion fixtures, local HTTP stubs, and Elmethis components"
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
-run = "cargo nextest run --locked --workspace --test hermetic"
+run = "cargo nextest run --locked --workspace --test hermetic --test elmethis"
+
+[tasks."test:doc"]
+description = "Run workspace doctests"
+env = { NOTION_API_KEY = false, BLOCK_ID = false }
+run = "cargo test --locked --workspace --doc"
 
 [tasks."test:junit"]
 description = "Export unit and hermetic test results as JUnit XML"
@@ -69,7 +92,7 @@ description = "Run all ordinary tests, including doctests, without Notion access
 env = { NOTION_API_KEY = false, BLOCK_ID = false }
 run = [
   "cargo nextest run --locked --workspace",
-  "cargo test --locked --workspace --doc",
+  { task = "test:doc" },
 ]
 
 [tasks.coverage]
@@ -86,5 +109,5 @@ description = "Check Rust formatting and linting"
 depends = ["fmt-check", "lint"]
 
 [tasks.check]
-description = "Check formatting, linting, and all non-live tests"
-depends = ["check:quick", "test"]
+description = "Check Rust formatting, Clippy, GitHub Actions, licenses, and all non-live tests"
+depends = ["check:quick", "lint:actions", "licenses", "test"]

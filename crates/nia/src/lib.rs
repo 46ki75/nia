@@ -1,6 +1,7 @@
 //! Read the content of [Notion blocks](https://developers.notion.com/reference/block)
 //! without an API client. These types model response data used for rendering,
-//! not write requests or the entire Notion API.
+//! not write requests or the entire Notion API. The separate [`elmethis`]
+//! module models resolved JSON Render components, not Notion responses.
 //!
 //! ```
 //! use nia::{Block, BlockKind};
@@ -16,6 +17,7 @@
 //! ```
 
 mod block;
+pub mod elmethis;
 mod media;
 mod rich_text;
 

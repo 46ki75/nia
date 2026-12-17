@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actions:
+    name: Jactionlint and Zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.9"
+          install_args: jactionlint zizmor
+      - run: mise run lint:actions
+
+  rust:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clippy and rustfmt
+            task: check:quick
+          - name: Licenses (cargo-deny)
+            task: licenses
+          - name: Unit tests
+            task: test:unit
+          - name: Hermetic integration tests
+            task: test:hermetic
+          - name: Coverage
+            task: coverage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.9"
+          install: false
+          cache_save_post: true
+      - run: mise run setup
+      - name: ${{ matrix.name }}
+        env:
+          TASK: ${{ matrix.task }}
+        run: mise run "$TASK"
+      - name: Doctests
+        if: matrix.task == 'test:unit'
+        run: mise run test:doc
+      - name: Archive coverage reports
+        if: matrix.task == 'coverage'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: target/llvm-cov/
+          if-no-files-found: error
+          retention-days: 7
+
+  codecov:
+    name: Codecov
+    needs: [actions, rust]
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # Only this job authenticates to Codecov via OIDC.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: target/llvm-cov
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          use_oidc: true
+          files: target/llvm-cov/lcov.info
+          disable_search: true
+          plugins: noop
+          fail_ci_if_error: true

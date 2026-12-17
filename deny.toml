@@ -1,0 +1,7 @@
+[licenses]
+include-dev = true
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
+# The test client's TLS verifier bundles Mozilla's root certificates.
+exceptions = [
+  { crate = "webpki-root-certs@1.0.12", allow = ["CDLA-Permissive-2.0"] },
+]
