@@ -1,10 +1,15 @@
 [package]
 name = "nia"
-version = "0.1.0"
+version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
+description = "Rust types for Notion block responses and Elmethis JSON Render components"
 license.workspace = true
-description = "Notion block responses and Elmethis JSON Render components"
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/nia"
+keywords = ["notion", "elmethis", "json-render", "serde", "json"]
+categories = ["data-structures", "encoding"]
 
 [lints]
 workspace = true
