@@ -11,13 +11,12 @@ Requires Rust 1.88 or later. Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nia = "0.0.1"
+nia = "0.1.0"
 serde_json = "1"
 ```
 
-## Fetch a block tree (unreleased)
+## Fetch a block tree
 
-This API is not in `0.0.1`. Use a path dependency on `crates/nia` to try it.
 Implement `send` on a wrapper around your HTTP library. `nia::Client` adds
 authentication, encodes the [children request](https://developers.notion.com/reference/get-block-children),
 checks the status, and decodes each page.
