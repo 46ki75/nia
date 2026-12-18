@@ -1,8 +1,188 @@
 //! Wire contract for resolved Elmethis JSON Render components.
 
 use nia::elmethis::{Component, Dimension, HeadingLevel, NotionCalloutIcon, PositiveNumber};
+use nia::{RichText, convert_rich_texts};
 use serde::Deserialize;
 use serde_json::{Number, Value, from_value, json, to_value};
+
+#[test]
+fn converts_mixed_rich_text_in_source_order() -> serde_json::Result<()> {
+    let items: Vec<RichText> = from_value(json!([
+        {
+            "type": "text", "text": {"content": "  葉🌱\n"}, "plain_text": "  葉🌱\n",
+            "annotations": {
+                "bold": true, "italic": true, "underline": true, "strikethrough": true,
+                "code": true, "color": "blue"
+            }
+        },
+        {
+            "type": "text", "text": {"content": "Read "}, "plain_text": "Read ",
+            "annotations": {"color": "yellow_background"}
+        },
+        {
+            "type": "text", "text": {"content": "more", "link": {"url": "/original"}},
+            "plain_text": "more", "href": "https://example.org/notes", "annotations": {"bold": true}
+        },
+        {"type": "mention", "mention": {"type": "page"}, "plain_text": "Notes", "href": "/notes"},
+        {"type": "mention", "mention": {"type": "date"}, "plain_text": "Today"},
+        {"type": "equation", "equation": {"expression": "\\sqrt{x}"}, "plain_text": "√x"},
+        {"type": "mention", "plain_text": ":leaf:", "mention": {
+            "type": "custom_emoji", "custom_emoji": {"id": "e", "name": "leaf", "url": "/leaf.png"}
+        }}
+    ]))?;
+    assert_eq!(
+        to_value(convert_rich_texts(&items))?,
+        json!([
+            {"type": "RichText", "props": {
+                "text": "  葉🌱\n", "color": "blue",
+                "decoration": ["bold", "italic", "underline", "strikethrough", "code"]
+            }},
+            {"type": "RichText", "props": {"text": "Read ", "backgroundColor": "yellow"}},
+            {"type": "LinkText", "props": {"text": "more", "href": "https://example.org/notes"}},
+            {"type": "LinkText", "props": {"text": "Notes", "href": "/notes"}},
+            {"type": "RichText", "props": {"text": "Today"}},
+            {"type": "Katex", "props": {"expression": "\\sqrt{x}"}},
+            {"type": "Icon", "props": {"src": "/leaf.png", "alt": "leaf"}}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn named_colors_set_only_the_requested_text_or_background_color() -> serde_json::Result<()> {
+    for name in [
+        "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
+    ] {
+        for (token, prop) in [
+            (name.to_owned(), "color"),
+            (format!("{name}_background"), "backgroundColor"),
+        ] {
+            let item: RichText = from_value(json!({
+                "type": "text", "text": {"content": "A"}, "plain_text": "A",
+                "annotations": {"color": token}
+            }))?;
+            assert_eq!(
+                to_value(convert_rich_texts(&[item]))?,
+                json!([{"type": "RichText", "props": {"text": "A", (prop): name}}])
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_rich_text_produces_no_components() -> serde_json::Result<()> {
+    assert_eq!(to_value(convert_rich_texts(&[]))?, json!([]));
+    Ok(())
+}
+
+#[test]
+fn preserves_fallback_text_and_supported_annotations() -> serde_json::Result<()> {
+    let items: Vec<RichText> = from_value(json!([
+        {"type": "future", "plain_text": "\t?", "href": "/unused", "annotations": {"color": "future"}},
+        {"type": "mention", "mention": {"type": "future"}, "plain_text": "@someone"},
+        {
+            "type": "text", "text": {"content": "raw", "link": {"url": "/unused"}},
+            "href": "", "plain_text": "display", "annotations": {"italic": true, "color": "default_background"}
+        },
+        {"type": "text", "text": {"content": ""}, "plain_text": ""}
+    ]))?;
+    assert_eq!(
+        to_value(convert_rich_texts(&items))?,
+        json!([
+            {"type": "RichText", "props": {"text": "\t?"}},
+            {"type": "RichText", "props": {"text": "@someone"}},
+            {"type": "RichText", "props": {"text": "display", "decoration": ["italic"]}},
+            {"type": "RichText", "props": {"text": ""}}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn url_trimming_preserves_relative_references_like_elmethis() -> serde_json::Result<()> {
+    // Removing U+0085 would turn this relative path into an external URL.
+    let path = "\u{85}https://example.net/image.png";
+    assert_eq!(
+        convert_link_and_icon(&format!("\u{feff} {path}\t"))?,
+        json!([
+            {"type": "LinkText", "props": {"text": "Page", "href": path}},
+            {"type": "Icon", "props": {"src": path, "alt": "leaf"}}
+        ])
+    );
+    Ok(())
+}
+
+fn convert_link_and_icon(url: &str) -> serde_json::Result<Value> {
+    let items: Vec<RichText> = from_value(json!([
+        {"type": "mention", "mention": {"type": "page"}, "plain_text": "Page", "href": url},
+        {"type": "mention", "plain_text": ":leaf:", "href": "/unused", "mention": {
+            "type": "custom_emoji", "custom_emoji": {"id": "e", "name": "leaf", "url": url}
+        }}
+    ]))?;
+    to_value(convert_rich_texts(&items))
+}
+
+#[test]
+fn valid_links_and_icons_keep_their_original_destinations() -> serde_json::Result<()> {
+    for url in [
+        "https://🪾.example.org/image.png",
+        "https://faẞ.example.org/",
+        "https://例え.テスト/🪾",
+        "https://2026.xn--mgbh0fb.example.org/notes",
+        "https://Andr%E9@[2001:db8::1]/notes",
+        "http://example.org:8080/a%20b?c=d#e",
+        "../notes?lang=ja#葉",
+        "//cdn.example.org/leaf.png",
+        "///cdn.example.org/leaf.png",
+        "//\\cdn.example.org/leaf.png",
+        "/\t//cdn.example.org/leaf.png",
+    ] {
+        assert_eq!(
+            convert_link_and_icon(url)?,
+            json!([
+                {"type": "LinkText", "props": {"text": "Page", "href": url}},
+                {"type": "Icon", "props": {"src": url, "alt": "leaf"}}
+            ]),
+            "{url:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unusable_links_and_icons_render_as_text() -> serde_json::Result<()> {
+    for url in [
+        "",
+        " \t",
+        "///",
+        "///[",
+        "https://",
+        "https://[",
+        // Do not bypass the URL parser's bidi check by rewriting the host as Punycode.
+        "https://2026.مثال.example.org/notes",
+        "https://2026.%D9%85%D8%AB%D8%A7%D9%84.example.org/notes",
+        "https://\u{301}abc.example.org/",
+        "https://%C2%AD/example.net/img",
+        "https://%2F/example.net/img",
+        "https://example.org:65536/",
+        "ftp://example.org/",
+        "mailto:contact@example.org",
+        "java\nscript:alert(1)",
+        "\u{feff}javascript:alert(1)",
+        "data:text/html,abc",
+    ] {
+        assert_eq!(
+            convert_link_and_icon(url)?,
+            json!([
+                {"type": "RichText", "props": {"text": "Page"}},
+                {"type": "RichText", "props": {"text": ":leaf:"}}
+            ]),
+            "{url:?}"
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn every_catalog_component_round_trips() -> serde_json::Result<()> {
