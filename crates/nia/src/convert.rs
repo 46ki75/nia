@@ -8,6 +8,17 @@ use crate::elmethis::{
 };
 use crate::{Color, Mention, RichText, RichTextKind};
 
+/// How [`convert_rich_texts_with_preset`] maps Notion text and highlight colors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ColorPreset {
+    /// Use the Notion CSS variables in `@elmethis/core/tokens.css` (0.27.0 or later).
+    #[default]
+    Elmethis,
+    /// Use CSS color names such as `yellow` for both text and highlights, as in `nia` 0.3.
+    CssNames,
+}
+
 /// Converts a Notion `rich_text` array into one resolved Elmethis component per
 /// run, in source order. The caller supplies element IDs and tree structure.
 ///
@@ -16,9 +27,11 @@ use crate::{Color, Mention, RichText, RichTextKind};
 /// image and name. Links and images accept HTTP(S) URLs and relative references.
 /// Accepted references are trimmed but not resolved or rewritten.
 /// Invalid destinations and unknown runs fall back to `plain_text`.
-/// Only `RichText` components carry decorations and colors. Colors use CSS
-/// names such as `blue`. For themeable text and highlights, use
-/// [`convert_rich_texts_with_elmethis_colors`].
+/// Only `RichText` components carry decorations and colors. By default,
+/// [`ColorPreset::Elmethis`] maps `yellow` to `var(--elmethis-color-notion-yellow)`
+/// and `yellow_background` to `var(--elmethis-color-notion-yellow-surface)`.
+/// Default and unknown colors leave both properties unset.
+/// Use [`convert_rich_texts_with_preset`] to select a different mapping.
 ///
 /// ```
 /// use nia::{RichText, convert_rich_texts};
@@ -34,33 +47,33 @@ use crate::{Color, Mention, RichText, RichTextKind};
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 pub fn convert_rich_texts(items: &[RichText]) -> Vec<Component> {
-    items
-        .iter()
-        .map(|item| convert_run(item, ColorStyle::Named))
-        .collect()
+    convert_rich_texts_with_preset(items, ColorPreset::default())
 }
 
-/// Like [`convert_rich_texts`], but uses Notion color variables from
-/// `@elmethis/core/tokens.css` instead of CSS color names.
+/// Like [`convert_rich_texts`], with an explicit color preset.
 ///
-/// For example, `blue` sets `color` to `var(--elmethis-color-notion-blue)` and
-/// `blue_background` sets `backgroundColor` to `var(--elmethis-color-notion-blue-surface)`.
-/// Default and unknown colors leave both properties unset.
+/// ```
+/// use nia::{ColorPreset, RichText, convert_rich_texts_with_preset};
+///
+/// let items: Vec<RichText> = serde_json::from_str(r#"[{
+///     "type":"text", "text":{"content":"Sun"}, "plain_text":"Sun",
+///     "annotations":{"color":"yellow"}
+/// }]"#)?;
+/// let components = convert_rich_texts_with_preset(&items, ColorPreset::CssNames);
+/// assert_eq!(serde_json::to_value(components)?[0]["props"]["color"], "yellow");
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+pub fn convert_rich_texts_with_preset(items: &[RichText], preset: ColorPreset) -> Vec<Component> {
+    items.iter().map(|item| convert_run(item, preset)).collect()
+}
+
+/// Converts with [`ColorPreset::Elmethis`], the default for [`convert_rich_texts`].
 pub fn convert_rich_texts_with_elmethis_colors(items: &[RichText]) -> Vec<Component> {
-    items
-        .iter()
-        .map(|item| convert_run(item, ColorStyle::Elmethis))
-        .collect()
+    convert_rich_texts_with_preset(items, ColorPreset::Elmethis)
 }
 
-#[derive(Clone, Copy)]
-enum ColorStyle {
-    Named,
-    Elmethis,
-}
-
-fn convert_run(item: &RichText, style: ColorStyle) -> Component {
-    let fallback = || rich_text(item, style);
+fn convert_run(item: &RichText, preset: ColorPreset) -> Component {
+    let fallback = || rich_text(item, preset);
     match &item.kind {
         RichTextKind::Equation { equation } => Component::Katex(KatexProps {
             expression: equation.expression.clone(),
@@ -105,7 +118,7 @@ fn component_url(value: &str) -> Option<NonEmptyString> {
     NonEmptyString::try_from(value.to_owned()).ok()
 }
 
-fn rich_text(item: &RichText, style: ColorStyle) -> Component {
+fn rich_text(item: &RichText, preset: ColorPreset) -> Component {
     use RichTextDecoration::*;
 
     let annotations = item.annotations;
@@ -119,7 +132,7 @@ fn rich_text(item: &RichText, style: ColorStyle) -> Component {
     .into_iter()
     .filter_map(|(enabled, style)| enabled.then_some(style))
     .collect();
-    let (color, background_color) = colors(annotations.color, style);
+    let (color, background_color) = colors(annotations.color, preset);
     Component::RichText(RichTextProps {
         text: item.plain_text.clone(),
         decoration: (!decoration.is_empty()).then_some(decoration),
@@ -129,13 +142,13 @@ fn rich_text(item: &RichText, style: ColorStyle) -> Component {
     })
 }
 
-fn colors(color: Color, style: ColorStyle) -> (Option<CssColor>, Option<CssColor>) {
+fn colors(color: Color, preset: ColorPreset) -> (Option<CssColor>, Option<CssColor>) {
     use Color::*;
 
     let css = |name: &str, suffix: &str| {
-        let value = match style {
-            ColorStyle::Named => name.to_owned(),
-            ColorStyle::Elmethis => format!("var(--elmethis-color-notion-{name}{suffix})"),
+        let value = match preset {
+            ColorPreset::Elmethis => format!("var(--elmethis-color-notion-{name}{suffix})"),
+            ColorPreset::CssNames => name.to_owned(),
         };
         Some(CssColor::try_from(value).expect("built-in colors match the Elmethis schema"))
     };

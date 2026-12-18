@@ -11,7 +11,7 @@ Requires Rust 1.88 or later. Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nia = "0.3.0"
+nia = "0.4.0"
 serde_json = "1"
 ```
 
@@ -89,16 +89,29 @@ already returns `nia::ChildrenPage`, use `BlockSource` with `fetch_tree`,
 
 Pass a page property's `rich_text` array or `&paragraph.rich_text` to
 [`nia::convert_rich_texts`](crates/nia/src/convert.rs). It returns one component
-per run in source order, without fetching a block tree. This function uses CSS
-color names such as `blue` for both text and highlights.
+per run in source order, without fetching a block tree.
 
-For the Elmethis Notion palette, call `nia::convert_rich_texts_with_elmethis_colors`
-instead. In your application, import `@elmethis/core/tokens.css` from
-`@elmethis/core` 0.27.0 or later. The palette uses the same nine colors in
-both themes, with 10% opacity for highlights.
-Override a variable such as `--elmethis-color-notion-blue` on `:root` to change
-both text and its highlight, or set `--elmethis-color-notion-blue-surface` to
-change only the highlight. The JSON stays the same when the theme changes.
+### Rich-text color presets
+
+By default, `convert_rich_texts` uses `ColorPreset::Elmethis`. Import
+`@elmethis/core/tokens.css` from `@elmethis/core` 0.27.0 or later in your
+application. The palette uses the same nine colors in light and dark themes,
+with 10% opacity for highlights. Override `--elmethis-color-notion-yellow` on
+`:root` to change both yellow text and its highlight, or override
+`--elmethis-color-notion-yellow-surface` to change only the highlight.
+
+To keep the CSS color names emitted by `convert_rich_texts` in `nia` 0.3,
+select `ColorPreset::CssNames`. This preset needs no stylesheet:
+
+```rust
+use nia::{ColorPreset, convert_rich_texts_with_preset};
+
+let components = convert_rich_texts_with_preset(&paragraph.rich_text, ColorPreset::CssNames);
+```
+
+For code that also needs to work with `nia` 0.3, use
+`convert_rich_texts_with_elmethis_colors` to select the Elmethis palette.
+Regenerate stored JSON to replace existing CSS names with palette variables.
 
 <!-- Remove this note when Node.js 22 reaches end of life (scheduled for 2027-04-30). -->
 > [!NOTE]
