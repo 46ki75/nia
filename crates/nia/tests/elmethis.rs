@@ -1,7 +1,7 @@
 //! Wire contract for resolved Elmethis JSON Render components.
 
 use nia::elmethis::{Component, Dimension, HeadingLevel, NotionCalloutIcon, PositiveNumber};
-use nia::{RichText, convert_rich_texts};
+use nia::{RichText, convert_rich_texts, convert_rich_texts_with_elmethis_colors};
 use serde::Deserialize;
 use serde_json::{Number, Value, from_value, json, to_value};
 
@@ -49,21 +49,26 @@ fn converts_mixed_rich_text_in_source_order() -> serde_json::Result<()> {
 }
 
 #[test]
-fn named_colors_set_only_the_requested_text_or_background_color() -> serde_json::Result<()> {
+fn color_mappings_set_only_the_requested_text_or_background_color() -> serde_json::Result<()> {
     for name in [
         "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
     ] {
-        for (token, prop) in [
-            (name.to_owned(), "color"),
-            (format!("{name}_background"), "backgroundColor"),
+        for (token, prop, suffix) in [
+            (name.to_owned(), "color", ""),
+            (format!("{name}_background"), "backgroundColor", "-surface"),
         ] {
             let item: RichText = from_value(json!({
                 "type": "text", "text": {"content": "A"}, "plain_text": "A",
                 "annotations": {"color": token}
             }))?;
             assert_eq!(
-                to_value(convert_rich_texts(&[item]))?,
+                to_value(convert_rich_texts(std::slice::from_ref(&item)))?,
                 json!([{"type": "RichText", "props": {"text": "A", (prop): name}}])
+            );
+            let variable = format!("var(--elmethis-color-notion-{name}{suffix})");
+            assert_eq!(
+                to_value(convert_rich_texts_with_elmethis_colors(&[item]))?,
+                json!([{"type": "RichText", "props": {"text": "A", (prop): variable}}])
             );
         }
     }
@@ -87,8 +92,10 @@ fn preserves_fallback_text_and_supported_annotations() -> serde_json::Result<()>
         },
         {"type": "text", "text": {"content": ""}, "plain_text": ""}
     ]))?;
+    let components = convert_rich_texts(&items);
+    assert_eq!(convert_rich_texts_with_elmethis_colors(&items), components);
     assert_eq!(
-        to_value(convert_rich_texts(&items))?,
+        to_value(components)?,
         json!([
             {"type": "RichText", "props": {"text": "\t?"}},
             {"type": "RichText", "props": {"text": "@someone"}},
