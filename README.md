@@ -2,7 +2,8 @@
 
 `nia` provides Rust types for reading [Notion block responses](https://developers.notion.com/reference/block)
 and working with [Elmethis JSON Render components](https://github.com/46ki75/elmethis/tree/main/packages/json-render#static-json-schema).
-It makes no HTTP requests. Use your own Notion client to fetch blocks.
+Use your own HTTP client. `nia` handles pagination and nested blocks without
+requiring a particular HTTP library or async runtime.
 
 ## Installation
 
@@ -13,6 +14,77 @@ Requires Rust 1.88 or later. Add these dependencies to `Cargo.toml`:
 nia = "0.0.1"
 serde_json = "1"
 ```
+
+## Fetch a block tree (unreleased)
+
+This API is not in `0.0.1`. Use a path dependency on `crates/nia` to try it.
+Implement `send` on a wrapper around your HTTP library. `nia::Client` adds
+authentication, encodes the [children request](https://developers.notion.com/reference/get-block-children),
+checks the status, and decodes each page.
+
+| Transport trait | Fetch method |
+| --- | --- |
+| `nia::HttpClient` (async, including local executors) | `client.fetch_tree(root).await?` |
+| `nia::SendHttpClient` (guarantees a `Send` future in generic code) | `client.fetch_tree_send(root).await?` |
+| `nia::BlockingHttpClient` | `client.fetch_tree_blocking(root)?` |
+
+The transport controls timeouts, retries, and response size. Cap bytes while
+reading the body, disable redirects, and return non-2xx responses to `nia`.
+
+For example, with `ureq = "3.5.2"` or later in the 3.x series, which applies
+body limits after decompression:
+
+```rust
+use nia::{BlockingHttpClient, Client, FetchLimits, HttpRequest, HttpResponse};
+
+struct Transport(ureq::Agent);
+
+impl BlockingHttpClient for Transport {
+    type Error = ureq::Error;
+
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+        let (parts, mut body) = self.0.run(request)?.into_parts();
+        if !parts.status.is_success() {
+            return Ok(HttpResponse::from_parts(parts, Vec::new()));
+        }
+        let bytes = body.with_config().limit(10 * 1024 * 1024).read_to_vec()?;
+        Ok(HttpResponse::from_parts(parts, bytes))
+    }
+}
+
+fn load(token: &str, root: &str) -> Result<nia::BlockTree, Box<dyn std::error::Error>> {
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .into();
+    let limits = FetchLimits::default().max_requests(100).max_blocks(5_000);
+    let client = Client::new(Transport(agent), token).with_limits(limits);
+    Ok(client.fetch_tree_blocking(root)?)
+}
+```
+
+See the [Reqwest example](crates/nia/src/client.rs) and [Hyper and ureq tests](crates/nia/tests/hermetic.rs).
+`HttpClient` and `BlockingHttpClient` also accept closures. If a Notion SDK
+already returns `nia::ChildrenPage`, use `BlockSource` with `fetch_tree`,
+`SendBlockSource` with `fetch_tree_send`, or a callback with `fetch_tree_blocking`.
+
+### Traversal and privacy
+
+- `tree.children(parent_id)` returns ordered siblings. `tree.descendants()`
+  returns all levels in breadth-first order. The root itself is not fetched.
+  ID-only children retain their position but are not expanded. Full children
+  must specify `has_children`. IDs must be unique even across different parents.
+  Lookup and cycle detection treat uppercase, lowercase, dashed, and undashed
+  spellings of the same UUID as one ID.
+- Each fetch defaults to 10,000 page requests and 100,000 descendants, including
+  partial blocks. Exceeding either limit returns an error, not a partial tree.
+  Use `Client::with_limits` for client methods or call the corresponding method
+  on `FetchLimits` for a page source. `FetchLimits::unlimited()` opts out.
+- Retrieval diagnostics omit IDs, content, cursors, and wrapped errors. Match
+  `FetchError::Source` to inspect a failure explicitly. Raw requests, responses,
+  underlying errors, and standalone `Block` values can contain private data.
 
 ## Example: turn a Notion equation into a KaTeX component
 

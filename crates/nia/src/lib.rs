@@ -1,6 +1,7 @@
 //! Read the content of [Notion blocks](https://developers.notion.com/reference/block)
-//! without an API client. These types model response data used for rendering,
-//! not write requests or the entire Notion API. The separate [`elmethis`]
+//! with any HTTP client. Use [`Client`] to fetch a tree over HTTP, [`fetch_tree`]
+//! with an existing source of pages, or deserialize individual responses.
+//! These types model rendering data, not write requests. The separate [`elmethis`]
 //! module models resolved JSON Render components, not Notion responses.
 //!
 //! ```
@@ -17,14 +18,18 @@
 //! ```
 
 mod block;
+mod client;
 pub mod elmethis;
 mod media;
 mod rich_text;
+mod tree;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
 pub use block::*;
+pub use client::*;
 pub use media::*;
 pub use rich_text::*;
+pub use tree::*;

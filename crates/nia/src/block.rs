@@ -22,6 +22,43 @@ pub struct Block {
     pub kind: BlockKind,
 }
 
+/// One item from the Notion block children endpoint. Deserialization requires
+/// a nonblank ID and, for full responses, an explicit `has_children` flag.
+#[derive(Clone, PartialEq)]
+pub enum ChildBlock {
+    /// A full block, including unfamiliar block types.
+    Full(Box<Block>),
+    /// An ID-only response. The API supplied no content or child information.
+    Partial(String),
+}
+
+impl fmt::Debug for ChildBlock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Full(_) => "Full(..)",
+            Self::Partial(_) => "Partial(..)",
+        })
+    }
+}
+
+impl ChildBlock {
+    /// The identifier, available even for a partial response.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Full(block) => &block.id,
+            Self::Partial(id) => id,
+        }
+    }
+
+    /// The full block, if Notion returned one.
+    pub fn block(&self) -> Option<&Block> {
+        match self {
+            Self::Full(block) => Some(block),
+            Self::Partial(_) => None,
+        }
+    }
+}
+
 // Read metadata directly for accurate error locations. Only payloads need
 // buffering: their matching type may appear later in the response.
 #[derive(Default)]
@@ -32,9 +69,25 @@ struct Fields {
     in_trash: Option<bool>,
     tag: Option<String>,
     payloads: BTreeMap<String, wire::Json>,
+    has_content: bool,
 }
 
 impl Fields {
+    fn into_block(self) -> serde_json::Result<Block> {
+        if self.object.as_deref() != Some("block") {
+            return Err(serde_json::Error::custom("expected a block object"));
+        }
+        let kind = BlockKind::decode(&self)?;
+        Ok(Block {
+            id: self
+                .id
+                .ok_or_else(|| serde_json::Error::missing_field("id"))?,
+            has_children: self.has_children.unwrap_or_default(),
+            in_trash: self.in_trash.unwrap_or_default(),
+            kind,
+        })
+    }
+
     fn payload<T: DeserializeOwned>(&self, key: &'static str) -> serde_json::Result<T> {
         let raw = self
             .payloads
@@ -71,6 +124,8 @@ impl<'de, T> Visitor<'de> for BlockVisitor<T> {
 
         let mut fields = Fields::default();
         while let Some(key) = map.next_key::<String>()? {
+            // Even an ignored extra field rules out an ID-only response.
+            fields.has_content |= !matches!(key.as_str(), "object" | "id");
             match key.as_str() {
                 "type" => read(&mut map, &mut fields.tag, "type")?,
                 "object" if self.full => read(&mut map, &mut fields.object, "object")?,
@@ -97,19 +152,30 @@ impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         d.deserialize_map(BlockVisitor {
             full: true,
+            finish: Fields::into_block,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for ChildBlock {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(BlockVisitor {
+            full: true,
             finish: |fields| {
-                if fields.object.as_deref() != Some("block") {
-                    return Err(serde_json::Error::custom("expected a block object"));
+                if fields.id.as_ref().is_some_and(|id| id.trim().is_empty()) {
+                    return Err(serde_json::Error::custom("empty child block ID"));
                 }
-                let kind = BlockKind::decode(&fields)?;
-                Ok(Self {
-                    id: fields
-                        .id
-                        .ok_or_else(|| serde_json::Error::missing_field("id"))?,
-                    has_children: fields.has_children.unwrap_or_default(),
-                    in_trash: fields.in_trash.unwrap_or_default(),
-                    kind,
-                })
+                if !fields.has_content
+                    && fields.object.as_deref() == Some("block")
+                    && let Some(id) = fields.id
+                {
+                    return Ok(Self::Partial(id));
+                }
+                // A missing flag must not silently prune an entire subtree.
+                if fields.has_children.is_none() {
+                    return Err(serde_json::Error::missing_field("has_children"));
+                }
+                fields.into_block().map(|block| Self::Full(Box::new(block)))
             },
         })
     }
