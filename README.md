@@ -11,7 +11,7 @@ Requires Rust 1.88 or later. Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nia = "0.1.0"
+nia = "0.2.0"
 serde_json = "1"
 ```
 
