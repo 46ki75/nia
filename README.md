@@ -91,6 +91,14 @@ Pass a page property's `rich_text` array or `&paragraph.rich_text` to
 [`nia::convert_rich_texts`](crates/nia/src/convert.rs). It returns one component
 per run in source order, without fetching a block tree.
 
+<!-- Remove this note when Node.js 22 reaches end of life (scheduled for 2027-04-30). -->
+> [!NOTE]
+> `nia` follows the [URL Standard](https://url.spec.whatwg.org/) for links and
+> icons. When validating or rendering Elmethis components, Node.js 22 may
+> reject a hostname that browsers accept or map it to a different destination.
+> For example, Node.js 22.23.2 maps `faẞ.example.org` to `fass.example.org`,
+> while Chrome and WebKit map it to `xn--fa-hia.example.org`.
+
 ### Example: turn a standalone equation into a KaTeX component
 
 Your application chooses how to map whole blocks. For example, a Notion

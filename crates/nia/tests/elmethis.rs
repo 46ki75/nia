@@ -103,13 +103,12 @@ fn preserves_fallback_text_and_supported_annotations() -> serde_json::Result<()>
 fn url_trimming_preserves_relative_references_like_elmethis() -> serde_json::Result<()> {
     // Removing U+0085 would turn this relative path into an external URL.
     let path = "\u{85}https://example.net/image.png";
-    let item: RichText = from_value(json!({
-        "type": "mention", "mention": {"type": "page"}, "plain_text": "Page",
-        "href": format!("\u{feff} {path}\t")
-    }))?;
     assert_eq!(
-        to_value(convert_rich_texts(&[item]))?,
-        json!([{"type": "LinkText", "props": {"text": "Page", "href": path}}])
+        convert_link_and_icon(&format!("\u{feff} {path}\t"))?,
+        json!([
+            {"type": "LinkText", "props": {"text": "Page", "href": path}},
+            {"type": "Icon", "props": {"src": path, "alt": "leaf"}}
+        ])
     );
     Ok(())
 }
@@ -125,82 +124,16 @@ fn convert_link_and_icon(url: &str) -> serde_json::Result<Value> {
 }
 
 #[test]
-fn mixed_direction_hostnames_work_in_unicode_and_punycode() -> serde_json::Result<()> {
-    for (url, ascii) in [
-        (
-            "https://ب\u{1734}.example.org/",
-            "https://xn--ngb248f.example.org/",
-        ),
-        (
-            "https://ب\u{1171e}.example.org/",
-            "https://xn--ngb0780l.example.org/",
-        ),
-        (
-            "https://خرید\u{200c}کتاب.example.org/",
-            "https://xn--mgbcepfl55f7hv19r.example.org/",
-        ),
-        (
-            "https://١٢٣.example.org/notes",
-            "https://xn--9hbcd.example.org/notes",
-        ),
-        (
-            "https://２０２６.xn--mgbh0fb.example.org/notes",
-            "https://2026.xn--mgbh0fb.example.org/notes",
-        ),
-        (
-            "https://2026.مثال.example.org/notes",
-            "https://2026.xn--mgbh0fb.example.org/notes",
-        ),
-        (
-            "https://2026.مثال.example.org/abc\u{a0}\0",
-            "https://2026.xn--mgbh0fb.example.org/abc\u{a0}\0",
-        ),
-        (
-            "\0h\tttps://u\rser@2026.مث\nال.example.org:80/a\tb?c\rd#f\ng",
-            "\0h\tttps://u\rser@2026.xn--mgbh0fb.example.org:80/a\tb?c\rd#f\ng",
-        ),
-        (
-            "https://2026.%D9%85%D8%AB%D8%A7%D9%84.example.org/notes",
-            "https://2026.xn--mgbh0fb.example.org/notes",
-        ),
-        (
-            "https://2026مثال.example.org/notes",
-            "https://xn--2026-35fx0pf.example.org/notes",
-        ),
-    ] {
-        assert_eq!(
-            convert_link_and_icon(url)?,
-            json!([
-                {"type": "LinkText", "props": {"text": "Page", "href": ascii}},
-                {"type": "Icon", "props": {"src": ascii, "alt": "leaf"}}
-            ]),
-            "{url:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn valid_links_and_icons_keep_their_original_destinations() -> serde_json::Result<()> {
     for url in [
+        "https://🪾.example.org/image.png",
+        "https://faẞ.example.org/",
         "https://例え.テスト/🪾",
-        "https://\u{07ca}\u{07ca}.example.org/notes",
-        "https://ب\u{200c}ب.example.org/notes",
-        "https://नमस्\u{200d}ते.example.org/notes",
-        "https://Andr%E9@[2001:db8::1]/notes",
-        "https://example.org/\u{3164}?next=%E3%85%A4",
-        "https://example.org@例え.テスト:8443/notes",
         "https://2026.xn--mgbh0fb.example.org/notes",
-        "https://xn--2026-35fx0pf.example.org/notes",
-        "https://xn--2026--hdh1a5rg.example.org/",
-        "https://xn--9hbcd.example.org/notes",
-        "https://xn--ngb248f.example.org/",
-        "https://xn--ngb0780l.example.org/",
-        "https://xn--mgbh0fb37fgah.example.org/img",
-        "https://xn--mgbcepfl55f7hv19r.example.org/",
-        "https://xn--xn---epa.example.org/",
-        "https://नमस्\u{200c}ते.example.org/notes",
-        "https://\u{0871}.example.org/img",
+        "https://Andr%E9@[2001:db8::1]/notes",
+        "http://example.org:8080/a%20b?c=d#e",
+        "../notes?lang=ja#葉",
+        "//cdn.example.org/leaf.png",
         "///cdn.example.org/leaf.png",
         "//\\cdn.example.org/leaf.png",
         "/\t//cdn.example.org/leaf.png",
@@ -226,34 +159,15 @@ fn unusable_links_and_icons_render_as_text() -> serde_json::Result<()> {
         "///[",
         "https://",
         "https://[",
-        "https://\u{1703}\u{1715}\u{200d}\u{1703}.example.org/",
-        "https://\u{1703}\u{1715}\u{200c}\u{1703}.example.org/",
-        "https://xn--xyea7cv35c.example.org/",
-        "https://xn--xyea7c825c.example.org/",
+        // Do not bypass the URL parser's bidi check by rewriting the host as Punycode.
+        "https://2026.مثال.example.org/notes",
+        "https://2026.%D9%85%D8%AB%D8%A7%D9%84.example.org/notes",
         "https://\u{301}abc.example.org/",
-        "https://xn--é.example.org/",
-        "https://2026.مثال%2fexample.org/",
-        "https://\u{0628}\u{0871}.example.org/img",
-        "https://xn--ngb48i.example.org/img",
-        "https://2026.مثال.FAẞ.example/path",
-        "https://2026.مثال.FA%E1%BA%9E.example/path",
         "https://%C2%AD/example.net/img",
         "https://%2F/example.net/img",
-        "https://\u{ad}/example.net/img",
-        "https://\u{07ca}\u{200c}\u{07ca}.example.org/notes",
-        "https://xn--lsba347p.example.org/notes",
-        "https://xn--a.example.org/notes",
-        "https://xn--abc-qzet5me.example.org/notes",
-        "https://xn--2026-35fx0pf6z.example.org/notes",
-        "https://xn--.example.org/notes",
-        "https://🪾.example.org/image.png",
-        "https://\u{3164}test.example.org/notes",
-        "https://%E3%85%A4test.example.org/notes",
-        "//user:pass@%E3%85%A4test.example.org:8443/notes",
-        "https://2026.مثال.example.org:65536/notes",
-        "https://xn--219h.example.org/image.png",
-        "https://2026.xn--mgbh0fb.example.org:65536/",
-        "ftp://2026.xn--mgbh0fb.example.org/",
+        "https://example.org:65536/",
+        "ftp://example.org/",
+        "mailto:contact@example.org",
         "java\nscript:alert(1)",
         "\u{feff}javascript:alert(1)",
         "data:text/html,abc",

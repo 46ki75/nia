@@ -1,9 +1,10 @@
-mod url;
+use std::sync::LazyLock;
 
-use url::component_url;
+use parsec_url::Url;
 
 use crate::elmethis::{
-    Component, CssColor, IconProps, KatexProps, LinkTextProps, RichTextDecoration, RichTextProps,
+    Component, CssColor, IconProps, KatexProps, LinkTextProps, NonEmptyString, RichTextDecoration,
+    RichTextProps,
 };
 use crate::{Color, Mention, RichText, RichTextKind};
 
@@ -13,7 +14,7 @@ use crate::{Color, Mention, RichText, RichTextKind};
 /// Text and mentions use [`RichText::plain_text`] and link to [`RichText::href`]
 /// when available. Equations use their LaTeX source and custom emoji use their
 /// image and name. Links and images accept HTTP(S) URLs and relative references.
-/// Hostnames that require Punycode for compatibility are converted to ASCII.
+/// Accepted references are trimmed but not resolved or rewritten.
 /// Invalid destinations and unknown runs fall back to `plain_text`.
 /// Only `RichText` components carry decorations and colors.
 ///
@@ -61,6 +62,23 @@ fn convert_run(item: &RichText) -> Component {
             }),
         RichTextKind::Unknown => fallback(),
     }
+}
+
+fn component_url(value: &str) -> Option<NonEmptyString> {
+    // Elmethis uses this HTTPS base only to validate relative references.
+    static BASE: LazyLock<Url> =
+        LazyLock::new(|| Url::parse("https://example.org/").expect("valid HTTPS base"));
+
+    // JavaScript trim() includes U+FEFF but excludes U+0085, unlike Rust's trim().
+    let value =
+        value.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()));
+    // Follow the URL Standard, not a specific runtime's Unicode tables.
+    // Keep the trimmed reference so the renderer resolves it in its own context.
+    let url = Url::parse_with_base(value, &BASE).ok()?;
+    if !matches!(url.protocol(), "http:" | "https:") {
+        return None;
+    }
+    NonEmptyString::try_from(value.to_owned()).ok()
 }
 
 fn rich_text(item: &RichText) -> Component {
