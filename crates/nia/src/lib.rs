@@ -1,8 +1,8 @@
 //! Read the content of [Notion blocks](https://developers.notion.com/reference/block)
 //! with any HTTP client. Use [`Client`] to fetch a tree over HTTP, [`fetch_tree`]
 //! with an existing source of pages, or deserialize individual responses.
-//! These types model rendering data, not write requests. The separate [`elmethis`]
-//! module models resolved JSON Render components, not Notion responses.
+//! These types model rendering data, not write requests. Use [`convert_rich_texts`]
+//! to turn inline content into resolved [`elmethis`] JSON Render components.
 //!
 //! ```
 //! use nia::{Block, BlockKind};
@@ -19,6 +19,7 @@
 
 mod block;
 mod client;
+mod convert;
 pub mod elmethis;
 mod media;
 mod rich_text;
@@ -30,6 +31,7 @@ mod tests;
 
 pub use block::*;
 pub use client::*;
+pub use convert::convert_rich_texts;
 pub use media::*;
 pub use rich_text::*;
 pub use tree::*;

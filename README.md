@@ -85,10 +85,16 @@ already returns `nia::ChildrenPage`, use `BlockSource` with `fetch_tree`,
   `FetchError::Source` to inspect a failure explicitly. Raw requests, responses,
   underlying errors, and standalone `Block` values can contain private data.
 
-## Example: turn a Notion equation into a KaTeX component
+## Render Notion content with Elmethis
 
-The two formats are independent. Your application chooses how to map a Notion
-block to an Elmethis component. Here, both use the same LaTeX expression:
+Pass a page property's `rich_text` array or `&paragraph.rich_text` to
+[`nia::convert_rich_texts`](crates/nia/src/convert.rs). It returns one component
+per run in source order, without fetching a block tree.
+
+### Example: turn a standalone equation into a KaTeX component
+
+Your application chooses how to map whole blocks. For example, a Notion
+`equation` block and an Elmethis `Katex` component use the same LaTeX expression:
 
 ```rust
 use nia::elmethis::{Component, KatexProps};

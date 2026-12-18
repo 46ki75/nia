@@ -23,12 +23,19 @@ serde_json.workspace = true
 
 [dependencies]
 http = "1"
+# Use pre-Unicode 16 IDNA mappings for compatibility with Elmethis on Node 22.
+idna_mapping = "=1.0.0"
+parsec-url = "0.3.1"
 percent-encoding = "2.3"
 regex-lite = "0.1"
 serde = { workspace = true, features = ["derive"] }
 # Preserve numeric tokens for integer validation, even when props precede type.
 serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
+unicode-bidi = "0.3.18"
+unicode-ccc = "0.4"
+# Ada 2.9.2 uses Unicode 13 for direction, leading marks, and viramas.
+unicode-general-category = "=0.4.0"
 
 [dev-dependencies]
 http-body-util = "0.1"
