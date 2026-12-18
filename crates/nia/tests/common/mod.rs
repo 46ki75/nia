@@ -1,178 +1,107 @@
-//! Test-only client shared by local HTTP stubs and the opt-in Notion test.
+//! Reqwest transport shared by local HTTP stubs and the opt-in Notion test.
 
-use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
-use nia::Block;
-use reqwest::{Client, StatusCode, header::RETRY_AFTER, redirect::Policy};
-use serde::Deserialize;
-use thiserror::Error;
+use http::{StatusCode, header::RETRY_AFTER};
+use nia::{BlockTree, Client, HttpClient, HttpRequest, HttpResponse};
+use reqwest::redirect::Policy;
 
-#[derive(Debug, Error)]
-pub enum FetchError {
-    #[error("could not request Notion block children")]
-    Request,
-    #[error("could not decode Notion block children")]
-    Decode,
-    #[error("Notion returned HTTP {0}")]
-    Status(StatusCode),
-    #[error("has_more requires a nonempty next_cursor")]
-    MissingCursor,
-    #[error("Notion repeated a pagination cursor")]
-    RepeatedCursor,
-}
+pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 
-// The test harness prints Debug on failure. Even without the request URL,
-// reqwest's error source can include values from a private Notion response.
-impl From<reqwest::Error> for FetchError {
-    fn from(error: reqwest::Error) -> Self {
-        if error.is_decode() {
-            Self::Decode
-        } else {
-            Self::Request
-        }
+pub type HttpError = nia::HttpError<RequestFailed>;
+pub type FetchError = nia::FetchError<HttpError>;
+
+// Only unwrap the test adapter's redacted HTTP error, never a raw transport error.
+pub fn live_error(error: FetchError) -> Box<dyn std::error::Error> {
+    match error {
+        FetchError::Source(http) => http.into(),
+        other => other.into(),
     }
 }
 
-#[derive(Deserialize)]
-struct ChildrenPage {
-    results: Vec<Child>,
-    has_more: bool,
-    next_cursor: Option<String>,
+// Do not retain private URLs or nested response data in the live test.
+#[derive(Debug)]
+pub struct RequestFailed;
+
+impl From<reqwest::Error> for RequestFailed {
+    fn from(_: reqwest::Error) -> Self {
+        Self
+    }
 }
 
-// Parse full blocks directly: untagged buffering can erase the distinction
-// between objects and arbitrary-precision decimals. Only ID-only objects
-// may fall back to the partial case.
-#[derive(Deserialize)]
-#[serde(try_from = "Box<serde_json::value::RawValue>")]
-enum Child {
-    Full(Box<Block>),
-    Partial(String),
+// Change only the origin for Wiremock, never the path, headers, or query.
+pub fn set_origin(request: &mut HttpRequest, base: &str) {
+    let path = request.uri().path_and_query().expect("children endpoint");
+    *request.uri_mut() = format!("{base}{path}").parse().expect("test server URI");
 }
 
-impl TryFrom<Box<serde_json::value::RawValue>> for Child {
-    type Error = serde_json::Error;
+struct Reqwest<'a> {
+    client: reqwest::Client,
+    mock_origin: Option<&'a str>,
+}
 
-    fn try_from(raw: Box<serde_json::value::RawValue>) -> Result<Self, Self::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Partial {
-            object: String,
-            id: String,
+impl HttpClient for Reqwest<'_> {
+    type Error = RequestFailed;
+
+    async fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, RequestFailed> {
+        if let Some(origin) = self.mock_origin {
+            set_origin(&mut request, origin);
         }
-
-        match serde_json::from_str(raw.get()) {
-            Ok(block) => Ok(Self::Full(block)),
-            Err(error) => {
-                if raw.get().starts_with('{')
-                    && let Ok(partial) = serde_json::from_str::<Partial>(raw.get())
-                    && partial.object == "block"
-                {
-                    return Ok(Self::Partial(partial.id));
+        let started = std::time::Instant::now();
+        let mut retries = 0;
+        let mut response = loop {
+            let response = self.client.execute(request.clone().try_into()?).await?;
+            let status = response.status();
+            if retries == 3
+                || !(status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
+            {
+                break response;
+            }
+            let seconds = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(1 << retries);
+            let delay = Duration::from_secs(seconds);
+            if started.elapsed().saturating_add(delay) > Duration::from_secs(60) {
+                break response;
+            }
+            retries += 1;
+            tokio::time::sleep(delay).await;
+        };
+        let mut result = HttpResponse::default();
+        *result.status_mut() = response.status();
+        if response.status().is_success() {
+            while let Some(chunk) = response.chunk().await? {
+                if chunk.len() > MAX_BODY_BYTES - result.body().len() {
+                    return Err(RequestFailed);
                 }
-                Err(error)
+                result.body_mut().extend_from_slice(&chunk);
             }
         }
+        Ok(result)
     }
 }
 
-#[derive(Default)]
-pub struct Descendants {
-    pub blocks: Vec<Block>,
-    pub partial_ids: Vec<String>,
-}
-
-async fn children_page(
-    client: &Client,
-    url: &str,
-    token: &str,
-    cursor: Option<&str>,
-) -> Result<ChildrenPage, FetchError> {
-    let started = std::time::Instant::now();
-    let mut retries = 0;
-    loop {
-        let mut request = client
-            .get(url)
-            .bearer_auth(token)
-            .header("Notion-Version", "2026-12-01")
-            .query(&[("page_size", "100")]);
-        if let Some(cursor) = cursor {
-            request = request.query(&[("start_cursor", cursor)]);
-        }
-        let response = request.send().await?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response.json().await?);
-        }
-        if retries == 3 || !(status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) {
-            return Err(FetchError::Status(status));
-        }
-        let seconds = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(1 << retries);
-        let delay = Duration::from_secs(seconds);
-        if started.elapsed().saturating_add(delay) > Duration::from_secs(60) {
-            return Err(FetchError::Status(status));
-        }
-        retries += 1;
-        tokio::time::sleep(delay).await;
-    }
-}
-
-/// Traverse descendants breadth-first, with independent cursor chains for
-/// each parent. Do not follow links to other pages or download media.
 pub async fn fetch_descendants(
-    base: &str,
+    mock_origin: Option<&str>,
     token: &str,
     root: &str,
-) -> Result<Descendants, FetchError> {
-    let client = Client::builder()
+) -> Result<BlockTree, FetchError> {
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .redirect(Policy::none())
         .no_proxy()
-        .build()?;
-    let mut result = Descendants::default();
-    let mut pending = VecDeque::from([root.to_owned()]);
-    let mut visited = HashSet::new();
-
-    while let Some(parent) = pending.pop_front() {
-        let url = format!("{base}/v1/blocks/{parent}/children");
-        if !visited.insert(parent) {
-            continue;
-        }
-
-        let mut cursor: Option<String> = None;
-        let mut seen_cursors = HashSet::new();
-        loop {
-            let page = children_page(&client, &url, token, cursor.as_deref()).await?;
-            for child in page.results {
-                match child {
-                    Child::Full(block) => {
-                        if block.has_children {
-                            pending.push_back(block.id.clone());
-                        }
-                        result.blocks.push(*block);
-                    }
-                    Child::Partial(id) => result.partial_ids.push(id),
-                }
-            }
-
-            if !page.has_more {
-                break;
-            }
-            let next = page
-                .next_cursor
-                .filter(|value| !value.is_empty())
-                .ok_or(FetchError::MissingCursor)?;
-            if !seen_cursors.insert(next.clone()) {
-                return Err(FetchError::RepeatedCursor);
-            }
-            cursor = Some(next);
-        }
-    }
-    Ok(result)
+        .build()
+        .map_err(|error| FetchError::Source(HttpError::Transport(error.into())))?;
+    Client::new(
+        Reqwest {
+            client,
+            mock_origin,
+        },
+        token,
+    )
+    .fetch_tree(root)
+    .await
 }

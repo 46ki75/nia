@@ -104,6 +104,20 @@ Run `mise run --silent catalog:update` with `curl`, `openssl`, and `tar`, then
 `mise run --silent check`. Review and commit the schema and license in
 `crates/nia/schemas/`. Ordinary builds and tests never fetch the catalog.
 
+### HTTP clients
+
+Keep HTTP clients and async runtimes in dev dependencies. `nia::Client` builds
+Notion requests and decodes responses. Test transports implement `HttpClient`,
+`SendHttpClient`, or `BlockingHttpClient`. Bound response bytes while reading;
+`FetchLimits` bounds page requests and descendants, not transport retries or bytes.
+
+The hermetic tests exercise the same paginated tree with Reqwest, Hyper, and
+blocking ureq against a local Wiremock server. Add new transport tests to
+`crates/nia/tests/hermetic.rs` using `paginated_server` and `assert_tree`.
+The live test reuses the Reqwest transport in `crates/nia/tests/common/mod.rs`.
+Keep credentials, request URLs, and private content out of error messages,
+`Debug` output, and error source chains.
+
 ### Live integration tests
 
 The [Live Notion tests](.github/workflows/test-live.yml) workflow runs on

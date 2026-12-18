@@ -1,5 +1,471 @@
-use crate::{Block, BlockKind, Color, FileSource, Icon, ListFormat, Mention, RichTextKind};
+use crate::{
+    Block, BlockKind, ChildBlock, ChildrenPage, Color, FetchError, FetchLimits, FileSource, Icon,
+    ListFormat, Mention, RichTextKind, fetch_tree_blocking,
+};
 use serde_json::{from_value, json};
+
+#[tokio::test]
+async fn http_client_sends_authenticated_requests_with_opaque_ids_and_cursors() {
+    use crate::{Client, HttpRequest, HttpResponse};
+
+    let send = async |request: HttpRequest| {
+        assert_eq!(request.method(), "GET");
+        assert!(request.body().is_empty());
+        assert_eq!(request.headers()["notion-version"], "2026-12-01");
+        let auth = &request.headers()["authorization"];
+        assert_eq!(auth, "Bearer private-token");
+        assert!(auth.is_sensitive());
+        assert!(!format!("{request:?}").contains("private-token"));
+        let uri = request.uri();
+        assert_eq!(uri.scheme_str(), Some("https"));
+        assert_eq!(uri.authority().map(|a| a.as_str()), Some("api.notion.com"));
+        assert_eq!(uri.path(), "/v1/blocks/a-b%2F%3F%23%20%25/children");
+        let body = match uri.query() {
+            Some("page_size=100") => json!({
+                "results": [], "has_more": true, "next_cursor": "a+/%=& #雪"
+            }),
+            Some("page_size=100&start_cursor=a%2B%2F%25%3D%26%20%23%E9%9B%AA") => json!({
+                "results": [{"object":"block", "id":"b"}], "has_more": false
+            }),
+            other => panic!("unexpected query: {other:?}"),
+        };
+        Ok::<_, ()>(HttpResponse::new(body.to_string().into_bytes()))
+    };
+    let client = Client::new(send, "private-token");
+    let tree = client.fetch_tree("a-b/?# %").await.expect("two pages");
+    assert_eq!(tree.descendants(), [ChildBlock::Partial("b".into())]);
+}
+
+#[test]
+fn invalid_http_requests_never_reach_the_transport() {
+    use crate::{Client, HttpError, HttpRequest, HttpResponse};
+
+    let send = |_: HttpRequest| -> Result<HttpResponse, ()> { panic!("unexpected request") };
+    for token in [
+        "",
+        " ",
+        "secret\r\nother: header",
+        "a=b",
+        "===",
+        "not,a,token",
+        "é",
+    ] {
+        let result = Client::new(send, token).fetch_tree_blocking("root");
+        assert_eq!(result, Err(FetchError::Source(HttpError::InvalidToken)));
+    }
+    for parent in ["", ".", "..", &"x".repeat(65_536)] {
+        let result = Client::new(send, "token").fetch_tree_blocking(parent);
+        assert_eq!(result, Err(FetchError::Source(HttpError::InvalidRequest)));
+    }
+}
+
+#[test]
+fn bearer_tokens_preserve_all_allowed_symbols_and_trailing_padding() {
+    use crate::{Client, HttpRequest, HttpResponse};
+    let send = |request: HttpRequest| {
+        assert_eq!(request.headers()["authorization"], "Bearer Az09-._~+/==");
+        Ok::<_, ()>(HttpResponse::new(
+            br#"{"results":[],"has_more":false}"#.to_vec(),
+        ))
+    };
+    Client::new(send, "Az09-._~+/==")
+        .fetch_tree_blocking("root")
+        .expect("valid token");
+}
+
+#[test]
+fn transport_errors_are_inspectable_but_not_logged() {
+    use crate::{Client, HttpError, HttpRequest, HttpResponse};
+    use std::{error::Error, io};
+
+    let send =
+        |_: HttpRequest| -> io::Result<HttpResponse> { Err(io::Error::other("private URL")) };
+    let error = Client::new(send, "token")
+        .fetch_tree_blocking("root")
+        .expect_err("send failed");
+    assert!(!format!("{error:?}").contains("private URL"));
+    assert!(error.source().is_none());
+    let FetchError::Source(http) = error else {
+        panic!("missing HTTP error")
+    };
+    assert!(!format!("{http:?} {http}").contains("private URL"));
+    assert!(http.source().is_none());
+    let HttpError::Transport(cause) = http else {
+        panic!("missing transport error")
+    };
+    assert_eq!(cause.to_string(), "private URL");
+}
+
+#[test]
+fn custom_source_diagnostics_hide_private_json_but_retain_the_error() {
+    use std::error::Error;
+    let invalid = r#"{"results":[{
+        "object":"block", "id":"a", "has_children":false, "type":"meeting_notes",
+        "meeting_notes":{"title":"private meeting title"}
+    }],"has_more":false}"#;
+    let err = fetch_tree_blocking(|_, _| serde_json::from_str(invalid), "root")
+        .expect_err("title must not be a string");
+    assert!(!format!("{err} {err:?} {err:#?}").contains("private meeting title"));
+    assert!(err.source().is_none());
+    let FetchError::Source(cause) = err else {
+        panic!("missing JSON error")
+    };
+    assert!(cause.to_string().contains("private meeting title"));
+}
+
+#[test]
+fn retrieval_debug_hides_ids_content_and_cursors() -> serde_json::Result<()> {
+    let page: ChildrenPage = from_value(json!({
+        "results":[
+            {"object":"block","id":"private-id","type":"child_page","has_children":false,
+             "child_page":{"title":"private-title"}},
+            {"object":"block","id":"private-partial"}
+        ],
+        "has_more":false, "next_cursor":"private-cursor"
+    }))?;
+    let tree = fetch_tree_blocking(|_, _| Ok::<_, ()>(page.clone()), "private-root")
+        .expect("two children");
+    assert!(!format!("{tree:#?} {page:?} {:?}", tree.descendants()).contains("private"));
+    Ok(())
+}
+
+#[test]
+fn full_children_require_traversal_metadata_but_standalone_blocks_do_not() {
+    let child = json!({"object":"block","id":"a","type":"child_page","child_page":{"title":"A"}});
+    assert!(
+        !from_value::<Block>(child.clone())
+            .expect("standalone block")
+            .has_children
+    );
+    assert!(from_value::<ChildBlock>(child).is_err());
+}
+
+#[test]
+fn children_pages_distinguish_partial_blocks_from_malformed_responses() -> serde_json::Result<()> {
+    let page: ChildrenPage = serde_json::from_str(
+        r#"{
+        "results":[{"object":"block","id":"restricted"}],
+        "has_more":true,"next_cursor":"opaque"
+    }"#,
+    )?;
+    assert_eq!(page.results, [ChildBlock::Partial("restricted".into())]);
+    assert_eq!(page.next_cursor.as_deref(), Some("opaque"));
+    assert!(page.has_more);
+    for invalid in [
+        r#"{"object":"block","id":""}"#,
+        r#"{"object":"block","id":" ","has_children":false,"type":"divider","divider":{}}"#,
+        r#"{"object":"block","id":"a","extra":null}"#,
+        r#"{"object":"block","id":"a","has_children":false}"#,
+        r#"{"object":"block","id":"a","paragraph":{}}"#,
+        r#"{"object":"block","id":"a","id":"b"}"#,
+        r#"{"object":"block","id":"a","type":"paragraph"}"#,
+        r#"{"object":"page","id":"a"}"#,
+        r#"["block","a"]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ChildBlock>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(serde_json::from_str::<ChildrenPage>("[[],false,null]").is_err());
+    Ok(())
+}
+
+#[test]
+fn children_page_discriminators_must_identify_a_block_list_when_supplied() {
+    for invalid in [
+        r#"{"object":"page","results":[],"has_more":false}"#,
+        r#"{"object":null,"results":[],"has_more":false}"#,
+        r#"{"type":"user","results":[],"has_more":false}"#,
+        r#"{"type":null,"results":[],"has_more":false}"#,
+        r#"{"type":{"block":null},"results":[],"has_more":false}"#,
+        r#"{"type":"block","type":"block","results":[],"has_more":false}"#,
+        r#"{"object":"list","object":"list","results":[],"has_more":false}"#,
+        r#"["list","block",[],false,null]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ChildrenPage>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+    for valid in [
+        json!({"results":[],"has_more":false}),
+        json!({"type":"block","results":[],"has_more":false}),
+        json!({"object":"list","results":[],"has_more":false}),
+        json!({"type":"block","object":"list","results":[],"has_more":false}),
+    ] {
+        from_value::<ChildrenPage>(valid).expect("valid list or minimal block page");
+    }
+}
+
+#[tokio::test]
+async fn async_page_source_can_borrow_local_state_without_http() {
+    let calls = std::cell::Cell::new(0);
+    let source = async |parent: &str, cursor: Option<&str>| {
+        assert_eq!(parent, "root");
+        calls.set(calls.get() + 1);
+        let next_cursor = match cursor {
+            None => Some("second".to_owned()),
+            Some("second") => None,
+            Some(_) => panic!("unexpected cursor"),
+        };
+        Ok::<_, ()>(ChildrenPage {
+            results: Vec::new(),
+            has_more: next_cursor.is_some(),
+            next_cursor,
+        })
+    };
+    let tree = crate::fetch_tree(&source, "root").await.expect("two pages");
+    assert!(tree.descendants().is_empty());
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn rejects_cycles_before_fetching_a_parent_twice() {
+    let mut calls = 0;
+    let result = fetch_tree_blocking(
+        |parent, cursor| {
+            calls += 1;
+            assert!(calls <= 2);
+            assert!(cursor.is_none());
+            let id = if parent == "root" { "nested" } else { "root" };
+            from_value(json!({
+                "results": [{"object":"block", "type":"future", "id":id, "has_children":true}],
+                "has_more":false
+            }))
+        },
+        "root",
+    );
+    assert!(matches!(result, Err(FetchError::RepeatedBlock)));
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn uuid_aliases_cannot_revisit_the_root() {
+    for root in [
+        "ABCDEF00-0000-4000-8000-000000000001",
+        "abcdef00000040008000000000000001",
+    ] {
+        let mut calls = 0;
+        let result = fetch_tree_blocking(
+            |_, _| {
+                calls += 1;
+                let results = if calls == 1 {
+                    json!([{"object":"block","id":"abcdef00-0000-4000-8000-000000000001","type":"future","has_children":true}])
+                } else {
+                    json!([])
+                };
+                from_value(json!({"results":results,"has_more":false}))
+            },
+            root,
+        );
+        assert!(matches!(result, Err(FetchError::RepeatedBlock)));
+        assert_eq!(calls, 1);
+    }
+}
+
+#[test]
+fn uuid_lookups_preserve_wire_ids_and_leave_opaque_ids_distinct() {
+    let root = "ABCDEF00000040008000000000000001";
+    let nested = "abcdef00-0000-4000-8000-000000000002";
+    let tree = fetch_tree_blocking(
+        |parent, _| {
+            let results = if parent == root {
+                json!([{"object":"block","id":nested,"type":"future","has_children":true}])
+            } else {
+                assert_eq!(parent, nested);
+                json!([{"object":"block","id":"A"}, {"object":"block","id":"a"},
+                {"object":"block","id":"abcdef000-000-4000-8000-000000000002"}])
+            };
+            from_value(json!({"results":results,"has_more":false}))
+        },
+        root,
+    )
+    .expect("opaque IDs are not UUID aliases");
+    assert_eq!(tree.root_id(), root);
+    assert_eq!(
+        tree.children("abcdef00-0000-4000-8000-000000000001")[0].id(),
+        nested
+    );
+    assert_eq!(tree.children("ABCDEF00000040008000000000000002").len(), 3);
+    assert_eq!(tree.children(nested).len(), 3);
+}
+
+#[test]
+fn rejects_a_leaf_shared_by_different_parents() {
+    let result = fetch_tree_blocking(
+        |parent, _| {
+            let results = if parent == "root" {
+                json!([
+                    {"object":"block","id":"a","type":"future","has_children":true},
+                    {"object":"block","id":"b","type":"future","has_children":true}
+                ])
+            } else {
+                json!([{"object":"block","id":"shared","type":"divider","divider":{},"has_children":false}])
+            };
+            from_value(json!({"results":results,"has_more":false}))
+        },
+        "root",
+    );
+    assert!(matches!(result, Err(FetchError::RepeatedBlock)));
+}
+
+#[test]
+fn propagates_a_source_error_after_an_empty_page() {
+    use std::{error::Error, io};
+    let error = fetch_tree_blocking(
+        |_, cursor| match cursor {
+            None => Ok(ChildrenPage {
+                results: Vec::new(),
+                has_more: true,
+                next_cursor: Some("next".into()),
+            }),
+            Some("next") => Err(io::Error::from(io::ErrorKind::TimedOut)),
+            Some(_) => panic!("unexpected cursor"),
+        },
+        "root",
+    )
+    .expect_err("the second request failed");
+    assert!(error.source().is_none());
+    let FetchError::Source(cause) = error else {
+        panic!("missing source error")
+    };
+    assert_eq!(cause.kind(), io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn default_limits_stop_an_unending_sequence_of_distinct_empty_pages() {
+    let mut calls = 0;
+    let result = fetch_tree_blocking(
+        |_, _| {
+            calls += 1;
+            assert!(
+                calls <= 10_000,
+                "requested a page beyond the default budget"
+            );
+            Ok::<_, ()>(ChildrenPage {
+                results: vec![],
+                has_more: true,
+                next_cursor: Some(calls.to_string()),
+            })
+        },
+        "root",
+    );
+    assert_eq!(result, Err(FetchError::RequestLimit));
+    assert_eq!(calls, 10_000);
+}
+
+#[test]
+fn blocking_limits_count_partial_results_across_parents_and_reset_per_tree() {
+    use crate::{Client, HttpRequest, HttpResponse};
+    let send = |request: HttpRequest| {
+        let results = match request.uri().path() {
+            "/v1/blocks/root/children" => json!([
+                {"object":"block","type":"future","id":"parent","has_children":true}
+            ]),
+            "/v1/blocks/parent/children" => json!([{"object":"block","id":"partial"}]),
+            _ => panic!("unexpected request"),
+        };
+        let page = json!({"results":results,"has_more":false});
+        Ok::<_, ()>(HttpResponse::new(page.to_string().into_bytes()))
+    };
+    let limits = FetchLimits::default().max_requests(2).max_blocks(2);
+    let client = Client::new(send, "token").with_limits(limits);
+    for _ in 0..2 {
+        let tree = client.fetch_tree_blocking("root").expect("exact limits");
+        assert_eq!(tree.descendants().len(), 2);
+    }
+    let client = client.with_limits(limits.max_requests(1));
+    assert_eq!(
+        client.fetch_tree_blocking("root"),
+        Err(FetchError::RequestLimit)
+    );
+    let client = client.with_limits(limits.max_blocks(1));
+    assert_eq!(
+        client.fetch_tree_blocking("root"),
+        Err(FetchError::BlockLimit)
+    );
+}
+
+#[tokio::test]
+async fn local_async_limits_count_empty_pages_and_stop_before_another_request() {
+    use crate::{Client, HttpRequest, HttpResponse};
+    let calls = std::cell::Cell::new(0);
+    let send = async |_: HttpRequest| {
+        calls.set(calls.get() + 1);
+        assert_eq!(calls.get(), 1);
+        Ok::<_, ()>(HttpResponse::new(
+            br#"{"results":[],"has_more":true,"next_cursor":"next"}"#.to_vec(),
+        ))
+    };
+    let limits = FetchLimits::unlimited().max_blocks(0).max_requests(1);
+    let client = Client::new(send, "token").with_limits(limits);
+    assert_eq!(
+        client.fetch_tree("root").await,
+        Err(FetchError::RequestLimit)
+    );
+    assert_eq!(calls.get(), 1);
+    let client = client.with_limits(limits.max_requests(0));
+    assert_eq!(
+        client.fetch_tree("root").await,
+        Err(FetchError::RequestLimit)
+    );
+    assert_eq!(calls.get(), 1);
+}
+
+#[tokio::test]
+async fn generic_page_sources_can_guarantee_send_futures() {
+    use crate::{SendBlockSource, fetch_tree_send};
+    struct Pages;
+    impl SendBlockSource for Pages {
+        type Error = ();
+        async fn list_children(&self, _: &str, _: Option<&str>) -> Result<ChildrenPage, ()> {
+            Ok(ChildrenPage {
+                results: vec![ChildBlock::Partial("child".into())],
+                has_more: false,
+                next_cursor: None,
+            })
+        }
+    }
+    fn generic<S: SendBlockSource>(
+        source: &S,
+    ) -> impl Future<Output = Result<crate::BlockTree, FetchError<S::Error>>> + Send {
+        fetch_tree_send(source, "root")
+    }
+    assert_eq!(
+        generic(&Pages).await.expect("one page").descendants().len(),
+        1
+    );
+    let limits = FetchLimits::default().max_blocks(0);
+    assert_eq!(
+        limits.fetch_tree_send(&Pages, "root").await,
+        Err(FetchError::BlockLimit)
+    );
+}
+
+#[test]
+fn traverses_and_drops_a_deep_tree_without_recursion()
+-> Result<(), FetchError<std::num::ParseIntError>> {
+    let tree = FetchLimits::unlimited().fetch_tree_blocking(
+        |parent, _| {
+            let depth = parent.parse::<usize>()? + 1;
+            Ok(ChildrenPage {
+                results: vec![ChildBlock::Full(Box::new(Block {
+                    id: depth.to_string(),
+                    has_children: depth < 10_001,
+                    in_trash: false,
+                    kind: BlockKind::Unknown,
+                }))],
+                has_more: false,
+                next_cursor: None,
+            })
+        },
+        "0",
+    )?;
+    assert_eq!(tree.descendants().len(), 10_001);
+    assert_eq!(tree.children("10000")[0].id(), "10001");
+    Ok(())
+}
 
 #[test]
 fn keeps_rich_text_in_order_and_distinguishes_emoji_from_mentions() -> serde_json::Result<()> {

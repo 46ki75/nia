@@ -19,19 +19,20 @@ async fn reads_all_notion_descendants() -> Result<(), Box<dyn std::error::Error>
         return Err("empty NOTION_API_KEY".into());
     }
 
-    let result = common::fetch_descendants("https://api.notion.com", &token, &id).await?;
-    let unknown = result
-        .blocks
-        .iter()
-        .filter(|b| matches!(b.kind, BlockKind::Unknown))
-        .count();
-    eprintln!(
-        "Notion descendants: {} recognized, {unknown} unknown, {} partial",
-        result.blocks.len() - unknown,
-        result.partial_ids.len()
-    );
+    let result = common::fetch_descendants(None, &token, &id)
+        .await
+        .map_err(common::live_error)?;
+    let (mut recognized, mut unknown, mut partial) = (0, 0, 0);
+    for child in result.descendants() {
+        match child.block() {
+            Some(block) if matches!(block.kind, BlockKind::Unknown) => unknown += 1,
+            Some(_) => recognized += 1,
+            None => partial += 1,
+        }
+    }
+    eprintln!("Notion descendants: {recognized} recognized, {unknown} unknown, {partial} partial");
     assert!(
-        result.blocks.len() > unknown,
+        recognized > 0,
         "choose a root with at least one recognized child block"
     );
     Ok(())

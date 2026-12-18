@@ -22,13 +22,20 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
 [dependencies]
+http = "1"
+percent-encoding = "2.3"
 regex-lite = "0.1"
 serde = { workspace = true, features = ["derive"] }
 # Preserve numeric tokens for integer validation, even when props precede type.
 serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+thiserror = "2"
 
 [dev-dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
-thiserror = "2"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["macros", "rt", "time"] }
+# Earlier versions limit encoded bytes rather than the decoded body.
+ureq = { version = "3.5.2", default-features = false }
 wiremock = "0.6"
