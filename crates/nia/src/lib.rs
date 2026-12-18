@@ -31,7 +31,10 @@ mod tests;
 
 pub use block::*;
 pub use client::*;
-pub use convert::{convert_rich_texts, convert_rich_texts_with_elmethis_colors};
+pub use convert::{
+    ColorPreset, convert_rich_texts, convert_rich_texts_with_elmethis_colors,
+    convert_rich_texts_with_preset,
+};
 pub use media::*;
 pub use rich_text::*;
 pub use tree::*;

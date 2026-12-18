@@ -1,7 +1,10 @@
 //! Wire contract for resolved Elmethis JSON Render components.
 
 use nia::elmethis::{Component, Dimension, HeadingLevel, NotionCalloutIcon, PositiveNumber};
-use nia::{RichText, convert_rich_texts, convert_rich_texts_with_elmethis_colors};
+use nia::{
+    ColorPreset, RichText, convert_rich_texts, convert_rich_texts_with_elmethis_colors,
+    convert_rich_texts_with_preset,
+};
 use serde::Deserialize;
 use serde_json::{Number, Value, from_value, json, to_value};
 
@@ -12,7 +15,7 @@ fn converts_mixed_rich_text_in_source_order() -> serde_json::Result<()> {
             "type": "text", "text": {"content": "  葉🌱\n"}, "plain_text": "  葉🌱\n",
             "annotations": {
                 "bold": true, "italic": true, "underline": true, "strikethrough": true,
-                "code": true, "color": "blue"
+                "code": true, "color": "yellow"
             }
         },
         {
@@ -34,10 +37,12 @@ fn converts_mixed_rich_text_in_source_order() -> serde_json::Result<()> {
         to_value(convert_rich_texts(&items))?,
         json!([
             {"type": "RichText", "props": {
-                "text": "  葉🌱\n", "color": "blue",
+                "text": "  葉🌱\n", "color": "var(--elmethis-color-notion-yellow)",
                 "decoration": ["bold", "italic", "underline", "strikethrough", "code"]
             }},
-            {"type": "RichText", "props": {"text": "Read ", "backgroundColor": "yellow"}},
+            {"type": "RichText", "props": {
+                "text": "Read ", "backgroundColor": "var(--elmethis-color-notion-yellow-surface)"
+            }},
             {"type": "LinkText", "props": {"text": "more", "href": "https://example.org/notes"}},
             {"type": "LinkText", "props": {"text": "Notes", "href": "/notes"}},
             {"type": "RichText", "props": {"text": "Today"}},
@@ -50,6 +55,7 @@ fn converts_mixed_rich_text_in_source_order() -> serde_json::Result<()> {
 
 #[test]
 fn color_mappings_set_only_the_requested_text_or_background_color() -> serde_json::Result<()> {
+    assert_eq!(ColorPreset::default(), ColorPreset::Elmethis);
     for name in [
         "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
     ] {
@@ -57,18 +63,27 @@ fn color_mappings_set_only_the_requested_text_or_background_color() -> serde_jso
             (name.to_owned(), "color", ""),
             (format!("{name}_background"), "backgroundColor", "-surface"),
         ] {
-            let item: RichText = from_value(json!({
+            let items: Vec<RichText> = from_value(json!([{
                 "type": "text", "text": {"content": "A"}, "plain_text": "A",
                 "annotations": {"color": token}
-            }))?;
-            assert_eq!(
-                to_value(convert_rich_texts(std::slice::from_ref(&item)))?,
-                json!([{"type": "RichText", "props": {"text": "A", (prop): name}}])
-            );
+            }]))?;
+            let components = convert_rich_texts(&items);
             let variable = format!("var(--elmethis-color-notion-{name}{suffix})");
             assert_eq!(
-                to_value(convert_rich_texts_with_elmethis_colors(&[item]))?,
+                to_value(&components)?,
                 json!([{"type": "RichText", "props": {"text": "A", (prop): variable}}])
+            );
+            assert_eq!(convert_rich_texts_with_elmethis_colors(&items), components);
+            assert_eq!(
+                convert_rich_texts_with_preset(&items, ColorPreset::Elmethis),
+                components
+            );
+            assert_eq!(
+                to_value(convert_rich_texts_with_preset(
+                    &items,
+                    ColorPreset::CssNames
+                ))?,
+                json!([{"type": "RichText", "props": {"text": "A", (prop): name}}])
             );
         }
     }
@@ -93,7 +108,10 @@ fn preserves_fallback_text_and_supported_annotations() -> serde_json::Result<()>
         {"type": "text", "text": {"content": ""}, "plain_text": ""}
     ]))?;
     let components = convert_rich_texts(&items);
-    assert_eq!(convert_rich_texts_with_elmethis_colors(&items), components);
+    assert_eq!(
+        convert_rich_texts_with_preset(&items, ColorPreset::CssNames),
+        components
+    );
     assert_eq!(
         to_value(components)?,
         json!([
